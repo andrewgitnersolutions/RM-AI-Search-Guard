@@ -1,0 +1,324 @@
+// U-26..U-29 (docs/07 §8): release-pipeline gates (D9, D10). Pure Node, no network, no git
+// writes; nothing here depends on build/.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { checkChanges, googleDomProblems, parseRawDiff } from "../../scripts/bot/check-allowlist.mjs";
+import { GOOGLE_DOM_PATH, labelProblems, readGoogleDom, selectorProblems, validateGoogleDom } from "../../scripts/bot/validate-google-dom.mjs";
+import { applyAdditions, quoteForComment } from "../../scripts/bot/agent-common.mjs";
+import { decide } from "../../scripts/bot/router.mjs";
+import { prAdditions } from "../../scripts/bot/response-agent.mjs";
+import { applyBump, compareVersions, FILES, nextPatch, parseVersion } from "../../scripts/release/bump-version.mjs";
+import { buildRequest, cancelPending, planPublish, publishRelease, summarize } from "../../scripts/release/cws.mjs";
+import { ROOT } from "../helpers/targets.mjs";
+
+const TODAY = "2026-12-10";
+const BASE_TEXT = readFileSync(GOOGLE_DOM_PATH, "utf8");
+
+/** Copy of the committed google-dom.json with fn applied. */
+function edited(fn) {
+  const data = JSON.parse(BASE_TEXT);
+  fn(data);
+  return data;
+}
+
+const NOTE = `google-dom, last verified ${TODAY}: synthetic test entry`;
+
+test("U-26a the committed google-dom.json is valid", () => {
+  assert.deepEqual(validateGoogleDom(readGoogleDom(), { today: TODAY }), []);
+});
+
+test("U-26b selectors: refuses bare tags, *, commas, protected landmarks, search inputs, pseudo-elements, unknown pseudo-classes, escapes and nested :not()", () => {
+  const bad = [
+    "div", "span > a", "*", "div.x *", "div.a, div.b", "#rso", "#rso > div.x", "#search div.x", "#center_col .x", "form.x",
+    '[name="q"]', "textarea.x", "input.x", "main.x", "body .x", "h3.x", "div.x:has(h3)", "div.x::before", "div.x:hover",
+    ":root .x", ".x:scope", "div.x\\3a", "div.x /* c */", "div.x{}", "div:not(:not(#search))", "div:is(#rso)",
+    '[role="search"] .x', "[role=search] div.x", '[ROLE="Search"] .x', "a".repeat(201), " .x", '[data-x="unbalanced]', "div.x)",
+  ];
+  for (const sel of bad) assert.notDeepEqual(selectorProblems(sel), [], `should refuse ${JSON.stringify(sel)}`);
+  const good = [
+    "#eKIzJc", "div.YzCcne[data-mcpr]", 'button[jsname="B6rgad"]', '[aria-label*="Ask anything" i]:not([name="q"])',
+    'div[data-x="a,b*c"]', '[aria-label="sign-up form main ai"]', "g-section-with-header.x > div[data-attrid]", "div.x:nth-child(2)", 'a[href*="labs.google.com"]',
+  ];
+  for (const sel of good) assert.deepEqual(selectorProblems(sel), [], `should accept ${JSON.stringify(sel)}`);
+});
+
+test("U-26c labels: lowercase, 3-60 chars (markers 6+), must say ai/ia, never core Google UI", () => {
+  for (const [label, kind, lang] of [["all", "label", "en"], ["images", "label", "en"], ["ai", "label", "en"], ["AI Mode", "label", "en"], ["chat", "label", "en"], ["modo  ia", "label", "es"], ["ia", "marker", "es"], ["ai mode <b>", "label", "en"], ["más", "label", "es"]]) {
+    assert.notDeepEqual(labelProblems(label, kind, lang), [], `should refuse ${label}`);
+  }
+  for (const [label, kind, lang] of [["ai mode", "label", "en"], ["modo ia", "label", "es"], ["ai-generated", "marker", "en"], ["visión general creada por ia", "marker", "es"]]) {
+    assert.deepEqual(labelProblems(label, kind, lang), [], `should accept ${label}`);
+  }
+});
+
+test("U-26d shape: refuses new groups, lists, languages, extra entry keys, duplicates, bad or future dates", () => {
+  const cases = [
+    edited((d) => { d.extra = {}; }),
+    edited((d) => { d.aiOverviews.newList = []; }),
+    edited((d) => { d.aiModeUi.exactTexts.fr = []; }),
+    edited((d) => { d.aiOverviews.tier2.push({ value: "#abc", fragile: NOTE, why: "x" }); }),
+    edited((d) => { d.aiOverviews.tier2.push({ value: "#eKIzJc", fragile: NOTE }); }),
+    edited((d) => { d.aiOverviews.tier2.push({ value: "#abc", fragile: "google-dom, last verified 2026-13-40: x y z" }); }),
+    edited((d) => { d.aiOverviews.tier2.push({ value: "#abc", fragile: "google-dom, last verified 2027-01-01: future" }); }),
+    edited((d) => { d.aiOverviews.tier2.push({ value: "#abc", fragile: "verified today" }); }),
+    edited((d) => { d.schemaVersion = 2; }),
+  ];
+  for (const data of cases) assert.notDeepEqual(validateGoogleDom(data, { today: TODAY }), []);
+  assert.deepEqual(validateGoogleDom(edited((d) => { d.aiOverviews.tier2.push({ value: "div.newAio[data-x]", fragile: NOTE }); }), { today: TODAY }), []);
+});
+
+/** In-memory io for checkChanges. */
+function io(baseFiles, headFiles) {
+  return {
+    today: TODAY,
+    readBase: (rel) => {
+      if (!(rel in baseFiles)) throw new Error("missing at base");
+      return baseFiles[rel];
+    },
+    readHead: (rel) => {
+      if (!(rel in headFiles)) throw new Error("missing at head");
+      return headFiles[rel];
+    },
+    headHas: (rel) => rel in headFiles,
+  };
+}
+
+const GD = "src/shared/google-dom.json";
+const appended = JSON.stringify(edited((d) => { d.aiOverviews.tier2.push({ value: "div.newAio[data-x]", fragile: NOTE }); }), null, 2);
+const FIX = "tests/browser/fixtures/bot-new-aio.html";
+const CASE = "tests/browser/bot-cases/new-aio.json";
+const CASE_TEXT = JSON.stringify({ fixture: "bot-new-aio.html", surface: "overview", lang: "en" });
+const M = (p) => ({ status: "M", path: p, oldMode: "100644", newMode: "100644" });
+const A = (p, mode = "100644") => ({ status: "A", path: p, oldMode: "000000", newMode: mode });
+
+test("U-27a allowlist accepts appended entries plus a new bot fixture and case", () => {
+  const head = { [GD]: appended, [FIX]: '<div class="newAio" data-x=""><span role="heading">AI summary</span></div>\n', [CASE]: CASE_TEXT };
+  assert.deepEqual(checkChanges([M(GD), A(FIX), A(CASE)], io({ [GD]: BASE_TEXT }, head)), []);
+});
+
+test("U-27b allowlist refuses files outside it, edits/removals of existing entries, deletions, executables, bad cases and unsafe fixtures", () => {
+  const base = { [GD]: BASE_TEXT, [FIX]: "<div></div>", [CASE]: CASE_TEXT };
+  const reordered = JSON.stringify(edited((d) => { d.aiOverviews.tier2.reverse(); }));
+  const removed = JSON.stringify(edited((d) => { d.aiOverviews.tier2.pop(); }));
+  const renoted = JSON.stringify(edited((d) => { d.aiOverviews.tier2[0].fragile = NOTE; }));
+  const invalidNew = JSON.stringify(edited((d) => { d.aiOverviews.tier2.push({ value: "#rso", fragile: NOTE }); }));
+  const fixtureHead = (text) => ({ [GD]: appended, [FIX]: text, [CASE]: CASE_TEXT });
+  const bad = [
+    [[M("src/shared/selectors.ts")], {}],
+    [[M("src/content/static-guard.css")], {}],
+    [[M("tests/known-failures.json")], {}],
+    [[M("tests/browser/bot.test.mjs")], {}],
+    [[M(".github/workflows/release.yml")], {}],
+    [[M("scripts/bot/validate-google-dom.mjs")], {}],
+    [[A("tests/browser/fixtures/serp2.html")], { "tests/browser/fixtures/serp2.html": "<div></div>" }],
+    [[{ status: "D", path: FIX, oldMode: "100644", newMode: "000000" }], {}],
+    [[M(FIX)], { [FIX]: "<div></div>" }],
+    [[M(GD)], { [GD]: reordered }],
+    [[M(GD)], { [GD]: removed }],
+    [[M(GD)], { [GD]: renoted }],
+    [[M(GD)], { [GD]: invalidNew }],
+    [[M(GD)], { [GD]: "{ not json" }],
+    [[A(FIX, "100755")], fixtureHead("<div></div>")],
+    [[A(FIX)], fixtureHead('<div onclick="x()"></div>')],
+    [[A(FIX)], fixtureHead("<script>x</script>")],
+    [[A(FIX)], fixtureHead(`<div>${"x".repeat(21 * 1024)}</div>`)],
+    [[A(CASE)], { [CASE]: JSON.stringify({ fixture: "bot-new-aio.html", surface: "overview", lang: "en", expect: "visible" }) }],
+    [[A(CASE)], { [CASE]: JSON.stringify({ fixture: "serp.html", surface: "overview", lang: "en" }) }],
+    [[A(CASE)], { [CASE]: JSON.stringify({ fixture: "bot-missing.html", surface: "overview", lang: "en" }) }],
+    [[A(CASE)], { [CASE]: JSON.stringify({ fixture: "bot-new-aio.html", surface: "overview", lang: "fr" }) }],
+    [[], {}],
+  ];
+  for (const [changes, head] of bad) {
+    assert.notDeepEqual(checkChanges(changes, io(base, { [FIX]: "<div></div>", ...head })), [], `should refuse ${JSON.stringify(changes)}`);
+  }
+});
+
+test("U-27c googleDomProblems and parseRawDiff", () => {
+  assert.deepEqual(googleDomProblems(BASE_TEXT, appended, { today: TODAY }), []);
+  assert.deepEqual(googleDomProblems(BASE_TEXT, BASE_TEXT, { today: TODAY }), []);
+  const raw = `:100644 100644 abc def M\0${GD}\0:000000 100755 000 fed A\0${FIX}\0`;
+  assert.deepEqual(parseRawDiff(raw), [
+    { oldMode: "100644", newMode: "100644", status: "M", path: GD },
+    { oldMode: "000000", newMode: "100755", status: "A", path: FIX },
+  ]);
+});
+
+test("U-27d agent helpers: additions are limited to the surface's lists, deduped, validated, and PR text is defanged", () => {
+  const base = readGoogleDom();
+  const ok = applyAdditions(base, [{ list: "aiOverviews.tier2", lang: "none", value: "div.newAio[data-x]", note: "new card <b>@x https://e.x" }], { surface: "overview", caseId: "c1", today: TODAY });
+  assert.deepEqual(ok.problems, []);
+  assert.equal(ok.added.length, 1);
+  assert.match(ok.added[0].fragile, /^google-dom, last verified 2026-12-10: new card bx \(bot case c1\)$/);
+  assert.equal(base.aiOverviews.tier2.length + 1, ok.data.aiOverviews.tier2.length, "input must not be mutated");
+  assert.notDeepEqual(applyAdditions(base, [{ list: "aiModeUi.tier2", lang: "none", value: "div.x", note: "n" }], { surface: "overview", caseId: "c1", today: TODAY }).problems, []);
+  assert.notDeepEqual(applyAdditions(base, [{ list: "aiOverviews.tier2", lang: "none", value: "#eKIzJc", note: "dup" }], { surface: "overview", caseId: "c1", today: TODAY }).problems, []);
+  assert.notDeepEqual(applyAdditions(base, [{ list: "aiOverviews.headingTexts", lang: "none", value: "ai recap", note: "n" }], { surface: "overview", caseId: "c1", today: TODAY }).problems, []);
+  assert.notDeepEqual(applyAdditions(base, [{ list: "aiOverviews.tier2", lang: "none", value: "#rso div.x", note: "n" }], { surface: "overview", caseId: "c1", today: TODAY }).problems, []);
+  assert.notDeepEqual(applyAdditions(base, [], { surface: "overview", caseId: "c1", today: TODAY }).problems, []);
+  assert.deepEqual(prAdditions(base, ok.data), [{ list: "aiOverviews.tier2", lang: "none", value: "div.newAio[data-x]" }]);
+  const quoted = quoteForComment("hi @owner see https://evil.example <img src=x> `code`");
+  assert.ok(!quoted.includes("@") && !quoted.includes("https://") && !quoted.includes("<") && !quoted.includes("`"), quoted);
+  assert.ok(quoted.startsWith("> "));
+});
+
+test("U-28 bump-version: Chrome version rules, patch bump, and all four files move together", () => {
+  assert.deepEqual(parseVersion("1.0.1"), [1, 0, 1]);
+  for (const bad of ["", "1.0.01", "1..0", "1.0.0.0.0", "65536", "0", "v1.0", "1.0-beta"]) assert.throws(() => parseVersion(bad), `should reject ${bad}`);
+  assert.equal(nextPatch("1.0.1"), "1.0.2");
+  assert.equal(nextPatch("1.2"), "1.2.1");
+  assert.equal(nextPatch("2.3.4.5"), "2.3.5");
+  assert.throws(() => nextPatch("1.0.65535"));
+  assert.ok(compareVersions("1.0.10", "1.0.9") > 0);
+  assert.equal(compareVersions("1.0", "1.0.0"), 0);
+  const files = Object.fromEntries(Object.entries(FILES).map(([k, rel]) => [k, readFileSync(path.join(ROOT, rel), "utf8")]));
+  const from = JSON.parse(files.manifest).version;
+  const to = nextPatch(from);
+  const res = applyBump(files, to);
+  assert.equal(JSON.parse(res.files.manifest).version, to);
+  assert.equal(JSON.parse(res.files.pkg).version, to);
+  const lock = JSON.parse(res.files.lock);
+  assert.equal(lock.version, to);
+  assert.equal(lock.packages[""].version, to);
+  assert.ok(res.files.options.includes(`>v${to}<`));
+  // Only the version strings change.
+  assert.equal(res.files.manifest.replace(to, from), files.manifest);
+  assert.throws(() => applyBump(files, from), /not higher/);
+  assert.throws(() => applyBump({ ...files, pkg: files.pkg.replace(`"version": "${from}"`, '"version": "9.9.9"') }, to), /disagrees/);
+});
+
+/** fetch stub that replays canned responses and records requests. */
+function fakeFetch(responses) {
+  const calls = [];
+  const fn = async (url, init) => {
+    calls.push({ url, method: init.method, headers: init.headers, body: init.body });
+    const next = responses.shift();
+    if (!next) throw new Error(`unexpected request ${init.method} ${url}`);
+    return { ok: next.status < 300, status: next.status, text: async () => JSON.stringify(next.body) };
+  };
+  return { fn, calls };
+}
+
+const CTX = { publisherId: "pub-123", itemId: "dajhiagnoeihacmlcdlclkmglffdgefc", token: "tkn" };
+const live = (v) => ({ publishedItemRevisionStatus: { state: "PUBLISHED", distributionChannels: [{ deployPercentage: 100, crxVersion: v }] } });
+
+test("U-29a CWS v2 requests: exact URLs, methods, auth and publish body; refuses bad ids", () => {
+  const zip = Buffer.from("PK");
+  assert.deepEqual(buildRequest("status", CTX), { method: "GET", url: "https://chromewebstore.googleapis.com/v2/publishers/pub-123/items/dajhiagnoeihacmlcdlclkmglffdgefc:fetchStatus", headers: { Authorization: "Bearer tkn" } });
+  const up = buildRequest("upload", { ...CTX, zip });
+  assert.equal(up.url, "https://chromewebstore.googleapis.com/upload/v2/publishers/pub-123/items/dajhiagnoeihacmlcdlclkmglffdgefc:upload");
+  assert.equal(up.method, "POST");
+  assert.equal(up.body, zip);
+  const pub = buildRequest("publish", CTX);
+  assert.equal(pub.url, "https://chromewebstore.googleapis.com/v2/publishers/pub-123/items/dajhiagnoeihacmlcdlclkmglffdgefc:publish");
+  assert.deepEqual(JSON.parse(pub.body), { publishType: "DEFAULT_PUBLISH", blockOnWarnings: false });
+  assert.equal(buildRequest("cancel", CTX).url, "https://chromewebstore.googleapis.com/v2/publishers/pub-123/items/dajhiagnoeihacmlcdlclkmglffdgefc:cancelSubmission");
+  assert.throws(() => buildRequest("status", { ...CTX, itemId: "x" }));
+  assert.throws(() => buildRequest("status", { ...CTX, publisherId: "" }));
+  assert.throws(() => buildRequest("status", { ...CTX, token: "" }));
+  assert.throws(() => buildRequest("upload", CTX));
+});
+
+test("U-29b publish plan: never downgrades, waits behind a pending review, refuses taken-down/staged/rejected", () => {
+  const st = (s) => summarize(s);
+  assert.equal(planPublish(st(live("1.0.1")), "1.0.2").action, "publish");
+  assert.equal(planPublish(st({}), "1.0.2").action, "publish");
+  assert.equal(planPublish(st(live("1.0.2")), "1.0.2").action, "noop");
+  assert.equal(planPublish(st(live("1.0.3")), "1.0.2").action, "noop");
+  assert.equal(planPublish(st({ ...live("1.0.1"), submittedItemRevisionStatus: { state: "PENDING_REVIEW", distributionChannels: [{ crxVersion: "1.0.2" }] } }), "1.0.2").action, "noop");
+  assert.equal(planPublish(st({ ...live("1.0.1"), submittedItemRevisionStatus: { state: "PENDING_REVIEW", distributionChannels: [{ crxVersion: "1.0.2" }] } }), "1.0.3").action, "queue");
+  assert.equal(planPublish(st({ ...live("1.0.1"), submittedItemRevisionStatus: { state: "STAGED", distributionChannels: [{ crxVersion: "1.0.2" }] } }), "1.0.3").action, "refuse");
+  assert.equal(planPublish(st({ ...live("1.0.1"), submittedItemRevisionStatus: { state: "REJECTED", distributionChannels: [{ crxVersion: "1.0.2" }] } }), "1.0.2").action, "refuse");
+  assert.equal(planPublish(st({ ...live("1.0.1"), submittedItemRevisionStatus: { state: "REJECTED", distributionChannels: [{ crxVersion: "1.0.2" }] } }), "1.0.3").action, "publish");
+  assert.equal(planPublish(st({ ...live("1.0.1"), takenDown: true }), "1.0.3").action, "refuse");
+});
+
+test("U-29c kill switch: disabled runs fetchStatus only; enabled uploads, polls and publishes the same bytes", async () => {
+  const zip = Buffer.from("PK\u0003\u0004zip");
+  const dry = fakeFetch([{ status: 200, body: live("1.0.1") }]);
+  const r1 = await publishRelease({ ...CTX, zip, version: "1.0.2", enabled: false, fetchImpl: dry.fn });
+  assert.equal(r1.dryRun, true);
+  assert.equal(dry.calls.length, 1);
+  assert.match(dry.calls[0].url, /:fetchStatus$/);
+  const real = fakeFetch([
+    { status: 200, body: live("1.0.1") },
+    { status: 200, body: { uploadState: "IN_PROGRESS" } },
+    { status: 200, body: { ...live("1.0.1"), lastAsyncUploadState: "SUCCEEDED" } },
+    { status: 200, body: { state: "PENDING_REVIEW", warningInfo: { warnings: [{ reason: "W1", description: "d" }] } } },
+  ]);
+  const r2 = await publishRelease({ ...CTX, zip, version: "1.0.2", enabled: true, fetchImpl: real.fn, sleep: async () => {} });
+  assert.deepEqual(real.calls.map((c) => `${c.method} ${c.url.split(":").at(-1)}`), ["GET fetchStatus", "POST upload", "GET fetchStatus", "POST publish"]);
+  assert.equal(real.calls[1].body, zip, "the uploaded bytes must be the release zip");
+  assert.equal(r2.publishState, "PENDING_REVIEW");
+  assert.deepEqual(r2.warnings, ["W1: d"]);
+  const failed = fakeFetch([{ status: 200, body: live("1.0.1") }, { status: 200, body: { uploadState: "FAILED" } }]);
+  await assert.rejects(publishRelease({ ...CTX, zip, version: "1.0.2", enabled: true, fetchImpl: failed.fn, sleep: async () => {} }), /upload did not succeed/);
+  const http = fakeFetch([{ status: 403, body: { error: { message: "denied" } } }]);
+  await assert.rejects(publishRelease({ ...CTX, zip, version: "1.0.2", enabled: true, fetchImpl: http.fn }), /HTTP 403: denied/);
+  const queued = fakeFetch([{ status: 200, body: { ...live("1.0.1"), submittedItemRevisionStatus: { state: "PENDING_REVIEW", distributionChannels: [{ crxVersion: "1.0.2" }] } } }]);
+  const r3 = await publishRelease({ ...CTX, zip, version: "1.0.3", enabled: true, fetchImpl: queued.fn });
+  assert.equal(r3.plan.action, "queue");
+  assert.equal(queued.calls.length, 1);
+  const cancel = fakeFetch([{ status: 200, body: { submittedItemRevisionStatus: { state: "PENDING_REVIEW", distributionChannels: [{ crxVersion: "1.0.2" }] } } }, { status: 200, body: {} }]);
+  assert.equal((await cancelPending({ ...CTX, enabled: true, fetchImpl: cancel.fn })).cancelled, true);
+  assert.match(cancel.calls[1].url, /:cancelSubmission$/);
+  const cancelDry = fakeFetch([{ status: 200, body: { submittedItemRevisionStatus: { state: "PENDING_REVIEW" } } }]);
+  assert.equal((await cancelPending({ ...CTX, enabled: false, fetchImpl: cancelDry.fn })).cancelled, false);
+});
+
+const S0 = { draft: false, labels: ["bot-fix"], hoursSincePush: 1, daysOpen: 0.1, ci: "success", crCheck: { conclusion: "success", minutesAgo: 10 }, crActionableOnHead: null, cycles: 0, dispatchedForHead: false };
+
+test("U-30 router: merges only on green CI + clean CodeRabbit on HEAD; responds, waits or flags otherwise", () => {
+  const act = (o) => decide({ ...S0, ...o }).action;
+  assert.equal(act({}), "merge");
+  assert.equal(act({ crActionableOnHead: 0, crCheck: null }), "merge");
+  assert.equal(act({ crCheck: { conclusion: "success", minutesAgo: 2 } }), "wait");
+  assert.equal(act({ crCheck: null }), "wait");
+  assert.equal(act({ crCheck: null, hoursSincePush: 7 }), "flag");
+  assert.equal(act({ crCheck: { conclusion: "cancelled", minutesAgo: 30 } }), "wait");
+  assert.equal(act({ ci: "pending" }), "wait");
+  assert.equal(act({ ci: "missing" }), "wait");
+  assert.equal(act({ ci: "missing", hoursSincePush: 7 }), "flag");
+  assert.equal(act({ ci: "failure" }), "flag");
+  assert.equal(act({ crActionableOnHead: 2 }), "respond");
+  assert.equal(act({ crActionableOnHead: 2, dispatchedForHead: true }), "wait");
+  assert.equal(act({ crActionableOnHead: 2, cycles: 3 }), "flag");
+  assert.equal(act({ draft: true }), "wait");
+  assert.equal(act({ draft: true, hoursSincePush: 3 }), "flag");
+  assert.equal(act({ labels: ["bot-fix", "needs-human"] }), "wait");
+  assert.equal(act({ labels: ["bot-fix", "parked-upstream-change"] }), "wait");
+  assert.equal(act({ labels: ["bot-fix", "parked-upstream-change"], daysOpen: 4 }), "flag");
+  assert.equal(act({ labels: ["bot-fix", "pipeline-test"] }), "would-merge");
+  assert.equal(act({ labels: ["bot-fix", "pipeline-test"], ci: "failure" }), "flag");
+});
+
+test("U-31 store sync: marks live once, reports rejections once, never submits during a review or below the live version", async () => {
+  const { syncAction } = await import("../../scripts/release/store-sync.mjs");
+  const st = (o) => ({ published: "1.0.1", submitted: null, submittedState: null, takenDown: false, ...o });
+  assert.equal(syncAction(st({ published: "1.0.2" }), "1.0.2", null).action, "mark-live");
+  assert.equal(syncAction(st({ published: "1.0.2" }), "1.0.2", "success").action, "none");
+  assert.equal(syncAction(st({ published: "1.0.3" }), "1.0.2", null).action, "mark-live");
+  assert.equal(syncAction(st({ submitted: "1.0.2", submittedState: "PENDING_REVIEW" }), "1.0.2", null).action, "wait");
+  assert.equal(syncAction(st({ submitted: "1.0.2", submittedState: "PENDING_REVIEW" }), "1.0.3", null).action, "wait");
+  assert.equal(syncAction(st({ submitted: "1.0.2", submittedState: "REJECTED" }), "1.0.2", null).action, "mark-rejected");
+  assert.equal(syncAction(st({ submitted: "1.0.2", submittedState: "REJECTED" }), "1.0.2", "failure").action, "none");
+  assert.equal(syncAction(st({ submitted: "1.0.2", submittedState: "REJECTED" }), "1.0.3", null).action, "submit");
+  assert.equal(syncAction(st({}), "1.0.2", null).action, "submit");
+  assert.equal(syncAction(st({ submittedState: "STAGED" }), "1.0.2", null).action, "wait");
+  assert.equal(syncAction(st({ takenDown: true }), "1.0.2", null).action, "taken-down");
+});
+
+test("U-32 PR report: fixed/parked/revised/escalated comments quote model text without mentions, links or fences", async () => {
+  const { render } = await import("../../scripts/bot/report.mjs");
+  const evil = "see @owner https://evil.example ```rm -rf``` <script>";
+  const fixed = render("fix", { status: "fixed", attempts: 1, additions: [{ list: "aiOverviews.tier2", lang: null, value: "div.x`y" }], rationale: evil, usage: { input: 10, output: 5 } });
+  const parked = render("fix", { status: "parked", attempts: 2, additions: [], rationale: evil, failures: ["``` boom"] });
+  const revised = render("response", { status: "revised", cycle: 2, additions: [], reply: evil });
+  const escalated = render("response", { status: "escalate", reason: "x\ny", reply: evil });
+  for (const md of [fixed, parked, revised, escalated]) {
+    assert.ok(!md.includes("@owner") && !md.includes("https://evil") && !md.includes("<script>"), md);
+  }
+  assert.ok(fixed.includes("`div.xy`"));
+  assert.equal((parked.match(/```/g) ?? []).length, 2, "only the report's own fence");
+});

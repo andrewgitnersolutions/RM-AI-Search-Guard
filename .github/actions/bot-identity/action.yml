@@ -1,0 +1,23 @@
+# Configure git to commit as the bot App's user, so bot commits are attributable and distinct.
+name: bot-identity
+description: Set git user.name/email to the GitHub App's bot account.
+inputs:
+  app-slug:
+    description: Output app-slug of actions/create-github-app-token.
+    required: true
+  token:
+    description: The App token.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        SLUG: ${{ inputs.app-slug }}
+      run: |
+        set -euo pipefail
+        [[ "$SLUG" =~ ^[a-z0-9-]{1,60}$ ]] || { echo "::error::bad app slug"; exit 1; }
+        id=$(gh api "/users/${SLUG}%5Bbot%5D" --jq .id)
+        git config --global user.name "${SLUG}[bot]"
+        git config --global user.email "${id}+${SLUG}[bot]@users.noreply.github.com"

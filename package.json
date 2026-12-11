@@ -15,6 +15,7 @@
     "record-known-failures": "node tests/record-known-failures.mjs"
   },
   "devDependencies": {
+    "@google/genai": "3.9.0",
     "@types/chrome": "0.3.7",
     "esbuild": "0.28.2",
     "playwright": "1.65.1",

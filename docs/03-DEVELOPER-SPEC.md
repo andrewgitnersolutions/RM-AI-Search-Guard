@@ -44,6 +44,7 @@ raisemark-search-guard/
 │   │   ├── errors.ts                    # Complete ERR_* / WARN_* catalog with actionable remediation
 │   │   ├── policy.ts                    # Policy loader, validator, sanitizer & Admin JSON formatter
 │   │   ├── selectors.ts                 # Versioned Tier 1 (semantic) + Tier 2 (structural) registry
+│   │   ├── google-dom.json              # Bot-editable selector/label lists read by selectors.ts (D10, docs/08)
 │   │   └── storage.ts                   # Typed chrome.storage.local & chrome.storage.managed wrappers
 │   ├── background/
 │   │   ├── service-worker.ts            # Ephemeral MV3 SW entrypoint & message router
@@ -380,6 +381,8 @@ Pure, deterministic function `buildDynamicRules(policy: EffectivePolicy): chrome
 ---
 
 ## 7. Multi-Tier Selector Engine & Content Script (`src/shared/selectors.ts`, `src/content/*`)
+
+> **2026-12-10 (D10):** the Google-dependent lists that bots may extend (Tier 1 direct/localized selectors, heading texts, AI Mode exact texts, attribution markers and every Tier 2 list) now live in `src/shared/google-dom.json`. Each entry is `{ "value", "fragile" }`; `selectors.ts` maps them to plain strings and the build strips the notes. The safety guard, leak detector, candidate/heading selectors and the AI Mode href list stay in `selectors.ts` and are human-only. See `docs/08-RELEASE-PIPELINE.md`.
 
 ### 7.1 Zero-Flash Static CSS (`src/content/static-guard.css`)
 Every rule MUST be gated by an attribute on `html` so disabling a toggle disables hiding cleanly with zero side effects:

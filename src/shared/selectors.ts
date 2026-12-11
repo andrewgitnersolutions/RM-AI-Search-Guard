@@ -4,8 +4,38 @@
  * detector config, and the safety-guard landmarks.
  * Runs in: content script on google.com.
  * Must never: be fetched or extended remotely (no remote config); changes ship in a release.
- * Shared with: content/dom-engine.ts. The same selectors are mirrored in content/static-guard.css.
+ * Bot-editable Google DOM data lives in shared/google-dom.json (D10) and is bundled at build time;
+ * everything defined inline here (safety guard, leak detector, candidate and ancestor selectors,
+ * Google-only AI Mode hrefs, PAA cards) is code-locked and outside the bots' allowlist.
+ * Shared with: content/dom-engine.ts. Hand-written selectors are mirrored in content/static-guard.css;
+ * bot-added google-dom.json entries hide through the JS engine only (always behind isUnsafeToHide).
  */
+
+import GOOGLE_DOM from "./google-dom.json";
+
+/** One google-dom.json entry: the selector or lowercase label, plus its FRAGILE provenance note. */
+interface GoogleDomEntry {
+  value: string;
+  fragile: string;
+}
+
+/**
+ * Strip provenance notes from google-dom.json entries so SELECTORS keeps plain string arrays.
+ * @param entries - Entries from google-dom.json.
+ * @returns Their values, in file order. Pure; never throws (the JSON is validated by U-26 at test time).
+ */
+function values(entries: readonly GoogleDomEntry[]): string[] {
+  return entries.map((entry) => entry.value);
+}
+
+/**
+ * Map a per-language google-dom.json group to plain string arrays for the supported languages.
+ * @param group - en/es entry lists.
+ * @returns en/es string arrays. Pure; never throws. Only en and es are read (D5).
+ */
+function localized(group: { en: readonly GoogleDomEntry[]; es: readonly GoogleDomEntry[] }): { en: string[]; es: string[] } {
+  return { en: values(group.en), es: values(group.es) };
+}
 
 export const SUPPORTED_UI_LANGUAGES = ["en", "es"] as const;
 
@@ -76,29 +106,15 @@ export const SELECTORS = {
     // FRAGILE(google-dom, last verified NONE, see tests L-01/L-07): Google Search main query input selector.
     searchInputSelector: 'textarea[name="q"], input[name="q"]'
   },
-  // FRAGILE(google-dom, last verified 2026-11-21): Tier 1 semantic attrs, localized en/es labels
-  // collected from live Google (?hl=en, ?hl=es -> es-US, ?hl=es-419), and Google-only AI Mode hrefs.
-  // Legacy attrs [data-attrid="AIOverview"], [data-async-type="aiOverview"], [aria-label="AI Overview"],
-  // div.Fzsovc, and [data-base-lens-url] had 0 live matches on 2026-11-21 and stay as fallbacks.
+  // FRAGILE(google-dom, last verified 2026-11-21): Google-only AI Mode hrefs, heading candidates
+  // (div.Fzsovc had 0 live matches and stays as a fallback) and PAA wrappers defined below. Tier 1
+  // attributes and en/es labels come from google-dom.json, where each entry carries its own note.
   tier1: {
     aiOverviews: {
-      directSelectors: [
-        '[data-attrid="AIOverview"]',
-        '[data-async-type="aiOverview"]'
-      ],
-      localizedDirectSelectors: {
-        // FRAGILE(google-dom, last verified 2026-11-21): legacy exact aria-label fallback (0 matches on hl=en 2026-11-21; live uses div[role="heading"] > strong.WJFise).
-        en: ['[aria-label="AI Overview"]'],
-        // FRAGILE(google-dom, last verified 2026-11-21): Spanish heading text from live Google (?hl=es / ?hl=es-419).
-        es: ['[aria-label="Visión general creada por IA"]']
-      },
+      directSelectors: values(GOOGLE_DOM.aiOverviews.directSelectors),
+      localizedDirectSelectors: localized(GOOGLE_DOM.aiOverviews.localizedDirectSelectors),
       headingSelectors: ["h1", "h2", '[role="heading"]', "div.Fzsovc"],
-      headingTexts: {
-        // FRAGILE(google-dom, last verified 2026-11-21): observed on live Google (?hl=en) in div[role="heading"][aria-level="2"] > strong.WJFise.
-        en: ["ai overview"],
-        // FRAGILE(google-dom, last verified 2026-11-21): observed verbatim on live Google (?hl=es and ?hl=es-419).
-        es: ["visión general creada por ia"]
-      },
+      headingTexts: localized(GOOGLE_DOM.aiOverviews.headingTexts),
       // No [data-hveid] (BP-08): Google puts it on most result blocks, so the nearest one can
       // be a wrapper that also holds organic results.
       containerAncestors: [
@@ -141,42 +157,12 @@ export const SELECTORS = {
       // BP-09 Option D: anchors outside nav listitems are checked separately and skipped when
       // trimmed text exceeds 40 chars, avoiding regex normalization on long organic-result links.
       maxAnchorTextLength: 40,
-      exactTexts: {
-        // FRAGILE(google-dom, last verified 2026-11-21): "AI Mode" observed on live Google (?hl=en) nav tab and search-bar button.
-        en: ["ai mode", "dive deeper in ai mode", "ask ai mode"],
-        // FRAGILE(google-dom, last verified 2026-11-21): "Modo IA" observed verbatim on live Google (?hl=es and ?hl=es-419) nav tab and search-bar button.
-        es: ["modo ia"]
-      },
+      exactTexts: localized(GOOGLE_DOM.aiModeUi.exactTexts),
       navItemAncestor: '[role="listitem"]'
     },
     auxiliaryAi: {
-      directSelectors: [
-        'a[href*="labs.google.com"]',
-        "[data-base-lens-url]",
-        // FRAGILE(google-dom, last verified 2026-11-21): embedded follow-up input plate inside #eKIzJc on live Google (EN/ES/ES-419).
-        '[data-xid="aim-mars-input-plate"]'
-      ],
-      localizedDirectSelectors: {
-        en: [
-          // FRAGILE(google-dom, last verified 2026-11-21): Search Labs did not render in test account; retained from prior DOM capture.
-          '[aria-label*="Search Labs" i]',
-          // FRAGILE(google-dom, last verified 2026-11-21): observed verbatim on live Google (?hl=en) Lens button.
-          '[aria-label*="Search by image" i]',
-          // FRAGILE(google-dom, last verified 2026-11-21): legacy follow-up wording (0 matches on hl=en 2026-11-21; replaced by "Ask anything").
-          '[aria-label*="Ask a follow up" i]',
-          '[placeholder*="Ask a follow up" i]',
-          // FRAGILE(google-dom, last verified 2026-11-21): observed verbatim on live Google (?hl=en) follow-up textarea; :not([name="q"]) protects search input.
-          '[aria-label*="Ask anything" i]:not([name="q"])',
-          '[placeholder*="Ask anything" i]:not([name="q"])'
-        ],
-        es: [
-          // FRAGILE(google-dom, last verified 2026-11-21): observed verbatim on live Google (?hl=es and ?hl=es-419) Lens button.
-          '[aria-label*="Búsqueda por imagen" i]',
-          // FRAGILE(google-dom, last verified 2026-11-21): observed verbatim on live Google (?hl=es and ?hl=es-419) follow-up textarea; :not([name="q"]) protects search input.
-          '[aria-label*="Haz una pregunta" i]:not([name="q"])',
-          '[placeholder*="Haz una pregunta" i]:not([name="q"])'
-        ]
-      },
+      directSelectors: values(GOOGLE_DOM.auxiliaryAi.directSelectors),
+      localizedDirectSelectors: localized(GOOGLE_DOM.auxiliaryAi.localizedDirectSelectors),
       // FRAGILE(google-dom, last verified NONE, see tests L-01/L-07): People Also Ask card wrapper selectors.
       paaCardSelectors: [
         '[jsname="yEVEwb"]',
@@ -184,35 +170,13 @@ export const SELECTORS = {
         "[data-q]",
         "div.related-question-pair"
       ],
-      aiAttributionMarkers: {
-        // FRAGILE(google-dom, last verified NONE, see tests L-01/L-07): "ai overview" confirmed 2026-11-21; "generative ai" and "ai-generated" did not render on test PAA headers and remain as fallbacks.
-        en: ["ai overview", "generative ai", "ai-generated"],
-        // FRAGILE(google-dom, last verified 2026-11-21): only observed Spanish AI badge/heading verbatim on live Google; "Generative AI" / "AI-generated" did not render on es PAA headers.
-        es: ["visión general creada por ia"]
-      }
+      aiAttributionMarkers: localized(GOOGLE_DOM.auxiliaryAi.aiAttributionMarkers)
     }
   },
   tier2: {
-    aiOverviews: [
-      // FRAGILE(google-dom, last verified 2026-11-21): confirmed on live Google (?hl=en, ?hl=es, ?hl=es-419; 1 match, canonical AIO root).
-      "#eKIzJc",
-      // FRAGILE(google-dom, last verified 2026-11-21): 0 matches on live Google 2026-11-21; kept as legacy fallback (never drop [data-mcpr] because bare div.YzCcne matches PAA skeletons).
-      "div.YzCcne[data-mcpr]",
-      // FRAGILE(google-dom, last verified 2026-11-21): 0 matches on live Google 2026-11-21; kept as legacy fallback.
-      'div[data-mcp="18"]'
-    ],
-    aiModeUi: [
-      // FRAGILE(google-dom, last verified 2026-11-21): confirmed on live Google (?hl=en, ?hl=es, ?hl=es-419; 1 match wrapping AI Mode nav tab).
-      "div.olrp5b",
-      // FRAGILE(google-dom, last verified 2026-11-21): confirmed on live Google (?hl=en, ?hl=es, ?hl=es-419; 1 match on homepage and SERP search bar).
-      "button.plR5qb",
-      // FRAGILE(google-dom, last verified 2026-11-21): confirmed on live Google (?hl=en, ?hl=es, ?hl=es-419; 1 match on homepage and SERP search bar).
-      'button[jsname="B6rgad"]'
-    ],
-    auxiliaryAi: [
-      // FRAGILE(google-dom, last verified 2026-11-21): confirmed on live Google (?hl=en, ?hl=es, ?hl=es-419; 1 match for Google Lens button).
-      'div[jsname="R5mgy"]'
-    ]
+    aiOverviews: values(GOOGLE_DOM.aiOverviews.tier2),
+    aiModeUi: values(GOOGLE_DOM.aiModeUi.tier2),
+    auxiliaryAi: values(GOOGLE_DOM.auxiliaryAi.tier2)
   },
   leakDetector: {
     // Limit leak scanning to headings, tabs and buttons so organic article titles aren't flagged (BP-04).

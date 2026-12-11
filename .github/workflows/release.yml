@@ -1,0 +1,220 @@
+# Release (D9): on every src/ change merged into staging, merge main in, bump the patch version,
+# build, run every test, promote dist/, commit "release: vX", zip dist/ once (SHA-256 recorded),
+# fast-forward main, create the GitHub Release, then publish THAT zip to the Chrome Web Store from
+# the production environment. CWS_PUBLISH_ENABLED (repo variable) is the kill switch: anything but
+# "true" is a dry run that only reads the store status. Agents never publish (AGENTS.md).
+name: release
+on:
+  push:
+    branches: [staging]
+    paths: ["src/**"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build, test and zip, but push nothing and only read the store status.
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  build:
+    if: >-
+      (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'release:')) ||
+      (github.event_name == 'workflow_dispatch' && github.actor == vars.NOTIFY_USER)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.bump.outputs.version }}
+      sha: ${{ steps.commit.outputs.sha }}
+      prs: ${{ steps.notes.outputs.prs }}
+      dry_run: ${{ steps.mode.outputs.dry_run }}
+    steps:
+      - id: mode
+        env:
+          DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: echo "dry_run=$([ "$DRY" = "true" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: staging
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+      - uses: ./.github/actions/bot-identity
+        with:
+          app-slug: ${{ steps.app.outputs.app-slug }}
+          token: ${{ steps.app.outputs.token }}
+      - name: Merge main into staging (human changes land on main)
+        run: |
+          set -euo pipefail
+          git fetch origin main --tags
+          git merge --no-edit origin/main -m "Merge main into staging for release"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - id: bump
+        name: Bump the patch version above the latest release
+        run: |
+          set -euo pipefail
+          latest=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -1)
+          if [ -n "$latest" ]; then version=$(node scripts/release/bump-version.mjs --above "${latest#v}"); else version=$(node scripts/release/bump-version.mjs); fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "previous=$latest" >> "$GITHUB_OUTPUT"
+      - run: node scripts/bot/validate-google-dom.mjs
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Static and unit tests (before promotion)
+        run: RM_PRE_PROMOTE=1 npm test
+      - name: Browser tests
+        run: npm run test:browser
+      - run: npm run promote
+      - name: Static and unit tests (after promotion, S-02b dist/ == fresh build)
+        run: npm test
+      - id: commit
+        name: Commit and tag the release
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          set -euo pipefail
+          git add -A src/manifest.json src/ui/options.html package.json package-lock.json dist
+          git commit -m "release: v$VERSION"
+          git tag "v$VERSION"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - id: zip
+        name: Zip dist/ once and record its SHA-256
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          set -euo pipefail
+          name="raisemark-v$VERSION.zip"
+          find dist -exec touch -h -d '1980-01-01T00:00:00Z' {} +
+          (cd dist && find . -type f ! -name '.DS_Store' | LC_ALL=C sort | TZ=UTC zip -X -D -q "../$name" -@)
+          sha256sum "$name" > "$name.sha256"
+          unzip -p "$name" manifest.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=JSON.parse(s).version;if(v!==process.env.VERSION){console.error(`zip has ${v}`);process.exit(1)}})'
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - id: notes
+        name: Release notes and the bot PRs it ships
+        env:
+          PREV: ${{ steps.bump.outputs.previous }}
+        run: |
+          set -euo pipefail
+          range="HEAD"; [ -n "$PREV" ] && range="$PREV..HEAD"
+          git log --format='%s' $range | grep -v '^release:' | grep -v '^Merge main into staging' > "$RUNNER_TEMP/changes.txt" || true
+          prs=$(grep -oE '\(#[0-9]+\)$' "$RUNNER_TEMP/changes.txt" | tr -d '(#)' | sort -un | tr '\n' ' ' | sed 's/ $//' || true)
+          { echo "Automated release built from \`staging\` by the release workflow."; echo; echo "Changes:"; sed 's/^/- /' "$RUNNER_TEMP/changes.txt"; } > "$RUNNER_TEMP/notes.md"
+          echo "prs=$prs" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-zip
+          path: |
+            ${{ steps.zip.outputs.name }}
+            ${{ steps.zip.outputs.name }}.sha256
+          retention-days: 90
+          if-no-files-found: error
+      - name: Push staging, the tag, fast-forward main, and create the GitHub Release
+        if: steps.mode.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          VERSION: ${{ steps.bump.outputs.version }}
+          ZIP: ${{ steps.zip.outputs.name }}
+        run: |
+          set -euo pipefail
+          # One atomic push: staging, main (fast-forward only, so main always equals a released
+          # staging commit) and the tag land together or not at all.
+          git push --atomic origin HEAD:staging HEAD:main "refs/tags/v$VERSION"
+          gh release create "v$VERSION" "$ZIP" "$ZIP.sha256" --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" \
+            --title "RaiseMark v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+      - name: On failure, open an issue for the owner
+        if: failure()
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          NOTIFY_USER: ${{ vars.NOTIFY_USER }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" --label needs-human --title "Release blocked" \
+            --body "@$NOTIFY_USER the release workflow failed before publishing anything: $RUN_URL"
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-zip
+          path: ${{ runner.temp }}/release
+      - name: Verify the zip is the one the build job tested
+        working-directory: ${{ runner.temp }}/release
+        run: sha256sum -c ./*.sha256
+      - id: gauth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          # The publisher account is separate from the agents' Vertex account, and its WIF binding
+          # only trusts jobs running in the production environment.
+          service_account: ${{ vars.GCP_PUBLISHER_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/chromewebstore
+          access_token_lifetime: 900s
+          create_credentials_file: false
+      - id: cws
+        name: Publish to the Chrome Web Store (dry run unless CWS_PUBLISH_ENABLED is "true")
+        env:
+          CWS_ACCESS_TOKEN: ${{ steps.gauth.outputs.access_token }}
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_ITEM_ID: ${{ vars.CWS_ITEM_ID }}
+          CWS_PUBLISH_ENABLED: ${{ needs.build.outputs.dry_run == 'true' && 'false' || vars.CWS_PUBLISH_ENABLED }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          node scripts/release/cws.mjs publish --zip "$RUNNER_TEMP/release/raisemark-v$VERSION.zip" --version "$VERSION" --out "$RUNNER_TEMP/cws.json"
+          {
+            echo "### Chrome Web Store: v$VERSION"
+            echo
+            echo '```json'
+            cat "$RUNNER_TEMP/cws.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          summary=$(node -e 'const r=require(process.argv[1]);const p=r.plan;let s=`${p.action}: ${p.reason}`;if(r.dryRun)s+=" (dry run: CWS_PUBLISH_ENABLED is not true)";if(r.sent)s+=` -> submitted for review (state ${r.publishState})`;if(r.warnings?.length)s+=`; warnings: ${r.warnings.join("; ")}`;console.log(s)' "$RUNNER_TEMP/cws.json")
+          echo "summary=$summary" >> "$GITHUB_OUTPUT"
+      - name: Tell the owner on each shipped PR (or in an issue)
+        if: always() && needs.build.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          NOTIFY_USER: ${{ vars.NOTIFY_USER }}
+          PRS: ${{ needs.build.outputs.prs }}
+          VERSION: ${{ needs.build.outputs.version }}
+          SUMMARY: ${{ steps.cws.outputs.summary || 'publish step failed; see the run' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          msg="@$NOTIFY_USER release v$VERSION: $SUMMARY. Run: $RUN_URL"
+          if [ -n "$PRS" ]; then
+            for pr in $PRS; do gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -f "body=$msg" > /dev/null; done
+          else
+            n=$(gh issue create --repo "$GITHUB_REPOSITORY" --title "Release v$VERSION" --body "$msg" | sed 's#.*/##')
+            gh issue close "$n" --repo "$GITHUB_REPOSITORY"
+          fi

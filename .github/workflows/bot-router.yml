@@ -1,0 +1,59 @@
+# Bot router: merges a bot PR into staging when ci-gate is green and CodeRabbit is clean on HEAD,
+# starts the response agent when CodeRabbit has actionable comments, and flags stuck PRs.
+# GitHub auto-merge is never used. Real work always runs from main (a CodeRabbit review only
+# dispatches this workflow), so a PR's own workflow files never run with the App key.
+name: bot-router
+on:
+  workflow_run:
+    workflows: [ci-gate]
+    types: [completed]
+  pull_request_review:
+    types: [submitted]
+  schedule:
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bot-router-${{ github.event_name == 'pull_request_review' && github.event.pull_request.number || 'route' }}
+  cancel-in-progress: false
+jobs:
+  kick:
+    if: >-
+      github.event_name == 'pull_request_review' &&
+      github.event.review.user.login == 'coderabbitai[bot]' &&
+      startsWith(github.event.pull_request.head.ref, 'bot/') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run bot-router.yml --repo "$GITHUB_REPOSITORY" --ref main
+  route:
+    if: github.event_name != 'pull_request_review' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Route open bot PRs
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          DISPATCH_TOKEN: ${{ github.token }}
+          NOTIFY_USER: ${{ vars.NOTIFY_USER }}
+          ROUTER_REF: main
+        run: node scripts/bot/router.mjs
