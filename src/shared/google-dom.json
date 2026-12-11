@@ -25,7 +25,8 @@
     "tier2": [
       { "value": "#eKIzJc", "fragile": "google-dom, last verified 2026-11-21: confirmed on live Google (?hl=en, ?hl=es, ?hl=es-419; 1 match, canonical AIO root)" },
       { "value": "div.YzCcne[data-mcpr]", "fragile": "google-dom, last verified 2026-11-21: 0 live matches, legacy fallback (never drop [data-mcpr] because bare div.YzCcne matches PAA skeletons)" },
-      { "value": "div[data-mcp=\"18\"]", "fragile": "google-dom, last verified 2026-11-21: 0 live matches, legacy fallback" }
+      { "value": "div[data-mcp=\"18\"]", "fragile": "google-dom, last verified 2026-11-21: 0 live matches, legacy fallback" },
+      { "value": "div.rm-pt-panel[jsname=\"rmPipeTest\"][data-rmpt=\"1\"]", "fragile": "google-dom, last verified 2026-12-11: Targets the outermost leaked panel container using its class, jsname, and data-rmpt attributes. (bot case overview-en-48897915447)" }
     ]
   },
   "aiModeUi": {
