@@ -40,7 +40,7 @@ jobs:
           NOTIFY_USER: ${{ vars.NOTIFY_USER }}
           # Optional. A secret, not a variable: this repo's run logs are public and GitHub prints
           # variable values in them, while each feed URL carries the owner's Google account number.
-          GOOGLE_ALERTS_FEEDS: ${{ secrets.GOOGLE_ALERTS_FEEDS }}
+          GOOGLE_ALERTS_FEEDS: ${{ secrets.ALERTSRSSFEEDS }}
           # Optional (free tier: 1,000 credits a month; this uses about 240).
           TAVILY_API_KEY: ${{ secrets.TAVILYAPI }}
           # Gemini Decisions API (Gemini Developer API only for now, so a key rather than WIF).

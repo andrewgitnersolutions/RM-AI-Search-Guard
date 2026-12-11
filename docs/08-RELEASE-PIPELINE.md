@@ -59,7 +59,7 @@ Nothing in GitHub Actions looks at Google Search itself. Cloud servers get "unus
 
 - **The signal watcher** (`signal-watch.yml`, every 6 hours, free) reads public early warnings:
   - **News and blogs:** Search Engine Roundtable, the Google Search, Search Central and Chrome blogs, and 9to5Google's Search feed.
-  - **Your Google Alerts** (optional): RSS feeds whose URLs go in the secret `GOOGLE_ALERTS_FEEDS`.
+  - **Your Google Alerts** (optional): RSS feeds whose URLs go in the secret `ALERTSRSSFEEDS`.
   - **Tavily news search** (optional): set the secret `TAVILYAPI`. The free tier gives 1,000 credits a month; this uses about 240.
   - **Other blockers:** commits to other open-source AI Overview blockers.
 
@@ -147,7 +147,7 @@ Every email is a GitHub notification for an `@mention` of `NOTIFY_USER`. Keep *P
 - **Variables** (not secrets): `NOTIFY_USER`, `CWS_PUBLISH_ENABLED`, `CWS_ITEM_ID`, `CWS_PUBLISHER_ID`, `GEMINI_MODEL` (`gemini-4-hydrogen`), `VERTEX_LOCATION` (`global`), `GCP_PROJECT_ID`, `GCP_WIF_PROVIDER`, `GCP_SERVICE_ACCOUNT` (agents' Vertex account) and `GCP_PUBLISHER_SERVICE_ACCOUNT` (Chrome Web Store account).
 - **Secret `GEMINI_DECISIONS_API_KEY`:** a Gemini API key created in Google AI Studio for the owner's billing-enabled project. In the Cloud console, restrict it to the Generative Language API. Optional variable `DECISION_MODEL` (default `gemini-decision-1`).
 - **Optional signal sources:**
-  - secret `GOOGLE_ALERTS_FEEDS`: space-separated Google Alerts RSS URLs (in Google Alerts set *Deliver to* → *RSS feed*). It must be a secret, not a variable: run logs on this public repository are public, GitHub prints variable values in them, and each feed URL carries the owner's Google account number;
+  - secret `ALERTSRSSFEEDS`: Google Alerts RSS URLs separated by spaces or line breaks (in Google Alerts set *Deliver to* → *RSS feed*). It must be a secret, not a variable: run logs on this public repository are public, GitHub prints variable values in them, and each feed URL carries the owner's Google account number;
   - secret `TAVILYAPI` (free Tavily account).
 
 **The detector's Mac:**

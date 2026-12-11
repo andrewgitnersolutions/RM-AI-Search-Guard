@@ -268,7 +268,7 @@ export function renderBody(state, nowMs) {
   ].join("\n");
 }
 
-/** Feed URLs from the GOOGLE_ALERTS_FEEDS secret; anything that isn't a Google Alerts feed is dropped. */
+/** Feed URLs from GOOGLE_ALERTS_FEEDS (set from the ALERTSRSSFEEDS secret); anything that isn't a Google Alerts feed is dropped. */
 export function alertFeeds(raw) {
   return String(raw ?? "").split(/[\s,]+/).filter((u) => GOOGLE_ALERT_FEED.test(u)).slice(0, 10).map((url, i) => ({ id: `google-alert-${i + 1}`, url, kind: "news" }));
 }
