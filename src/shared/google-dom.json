@@ -4,7 +4,8 @@
   "aiOverviews": {
     "directSelectors": [
       { "value": "[data-attrid=\"AIOverview\"]", "fragile": "google-dom, last verified 2026-11-21: legacy Tier 1 attribute, 0 live matches, kept as fallback" },
-      { "value": "[data-async-type=\"aiOverview\"]", "fragile": "google-dom, last verified 2026-11-21: legacy Tier 1 attribute, 0 live matches, kept as fallback" }
+      { "value": "[data-async-type=\"aiOverview\"]", "fragile": "google-dom, last verified 2026-11-21: legacy Tier 1 attribute, 0 live matches, kept as fallback" },
+      { "value": "[data-attrid=\"RmPtQuickAnswer\"]", "fragile": "google-dom, last verified 2026-12-11: Hides the Quick answer from AI Overview container via its data-attrid attribute. (bot case overview-en-48900240827)" }
     ],
     "localizedDirectSelectors": {
       "en": [
