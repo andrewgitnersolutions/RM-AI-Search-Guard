@@ -1,4 +1,5 @@
-# Bot router: merges a bot PR into staging when ci-gate is green and CodeRabbit is clean on HEAD,
+# Bot router: merges a bot PR into staging when ci-gate is green and CodeRabbit has finished a
+# clean review of HEAD, asks CodeRabbit for that review (this repo gets no automatic reviews),
 # starts the response agent when CodeRabbit has actionable comments, and flags stuck PRs.
 # GitHub auto-merge is never used. Real work always runs from main (a CodeRabbit review only
 # dispatches this workflow), so a PR's own workflow files never run with the App key.
@@ -54,6 +55,8 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           DISPATCH_TOKEN: ${{ github.token }}
+          # The router trusts its hidden markers only in comments this App posted.
+          BOT_LOGIN: ${{ steps.app.outputs.app-slug }}[bot]
           NOTIFY_USER: ${{ vars.NOTIFY_USER }}
           ROUTER_REF: main
         run: node scripts/bot/router.mjs

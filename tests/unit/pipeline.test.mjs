@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { checkChanges, googleDomProblems, parseRawDiff } from "../../scripts/bot/check-allowlist.mjs";
 import { GOOGLE_DOM_PATH, labelProblems, readGoogleDom, selectorProblems, validateGoogleDom } from "../../scripts/bot/validate-google-dom.mjs";
 import { applyAdditions, quoteForComment } from "../../scripts/bot/agent-common.mjs";
-import { decide } from "../../scripts/bot/router.mjs";
+import { decide, reviewRequestBody, reviewRequestsFor } from "../../scripts/bot/router.mjs";
 import { prAdditions } from "../../scripts/bot/response-agent.mjs";
 import { applyBump, compareVersions, FILES, nextPatch, parseVersion } from "../../scripts/release/bump-version.mjs";
 import { buildRequest, cancelPending, planPublish, publishRelease, summarize } from "../../scripts/release/cws.mjs";
@@ -267,16 +267,39 @@ test("U-29c kill switch: disabled runs fetchStatus only; enabled uploads, polls 
   assert.equal((await cancelPending({ ...CTX, enabled: false, fetchImpl: cancelDry.fn })).cancelled, false);
 });
 
-const S0 = { draft: false, labels: ["bot-fix"], hoursSincePush: 1, daysOpen: 0.1, ci: "success", crCheck: { conclusion: "success", minutesAgo: 10 }, crActionableOnHead: null, cycles: 0, dispatchedForHead: false };
+const S0 = {
+  draft: false, labels: ["bot-fix"], hoursSincePush: 1, daysOpen: 0.1, ci: "success",
+  crCheck: { conclusion: "success", title: "Finished", minutesAgo: 10 }, crRunning: false,
+  crActionableOnHead: null, cycles: 0, dispatchedForHead: false, reviewRequests: { count: 1, minutesSinceLast: 10 },
+};
+const SKIPPED = { conclusion: "skipped", title: "Review skipped: manual review required for this OSS repository", minutesAgo: 30 };
+const RATE_LIMITED = { conclusion: "success", title: "Review rate limited", minutesAgo: 30 };
 
-test("U-30 router: merges only on green CI + clean CodeRabbit on HEAD; responds, waits or flags otherwise", () => {
+test("U-30 router: merges only on green CI + a finished, clean CodeRabbit review of HEAD; asks CodeRabbit to review, responds, waits or flags otherwise", () => {
   const act = (o) => decide({ ...S0, ...o }).action;
   assert.equal(act({}), "merge");
   assert.equal(act({ crActionableOnHead: 0, crCheck: null }), "merge");
-  assert.equal(act({ crCheck: { conclusion: "success", minutesAgo: 2 } }), "wait");
+  assert.equal(act({ crCheck: { conclusion: "success", title: "Finished", minutesAgo: 2 } }), "wait");
   assert.equal(act({ crCheck: null }), "wait");
   assert.equal(act({ crCheck: null, hoursSincePush: 7 }), "flag");
-  assert.equal(act({ crCheck: { conclusion: "cancelled", minutesAgo: 30 } }), "wait");
+  assert.equal(act({ crCheck: { conclusion: "cancelled", title: "", minutesAgo: 30 } }), "wait");
+  // A passing check that isn't a finished review (rate limited, renamed, untitled) never merges.
+  assert.equal(act({ crCheck: RATE_LIMITED }), "wait");
+  assert.equal(act({ crCheck: { conclusion: "success", title: "", minutesAgo: 30 } }), "wait");
+  assert.equal(act({ crCheck: RATE_LIMITED, labels: ["bot-fix", "pipeline-test"] }), "wait");
+  assert.equal(act({ crCheck: RATE_LIMITED, hoursSincePush: 7 }), "flag");
+  // The bot asks CodeRabbit once CI is green, again after an hour, at most 6 times, never mid-review.
+  assert.equal(act({ crCheck: SKIPPED, reviewRequests: { count: 0, minutesSinceLast: null } }), "request-review");
+  assert.equal(act({ crCheck: null, reviewRequests: { count: 0, minutesSinceLast: null } }), "request-review");
+  assert.equal(act({ ci: "pending", crCheck: SKIPPED, reviewRequests: { count: 0, minutesSinceLast: null } }), "wait");
+  assert.equal(act({ ci: "failure", crCheck: SKIPPED, reviewRequests: { count: 0, minutesSinceLast: null } }), "flag");
+  assert.equal(act({ crCheck: RATE_LIMITED, reviewRequests: { count: 1, minutesSinceLast: 70 } }), "request-review");
+  assert.equal(act({ crCheck: SKIPPED, reviewRequests: { count: 2, minutesSinceLast: 30 } }), "wait");
+  assert.equal(act({ crCheck: null, crRunning: true, reviewRequests: { count: 1, minutesSinceLast: 120 } }), "wait");
+  assert.equal(act({ crCheck: SKIPPED, reviewRequests: { count: 6, minutesSinceLast: 120 } }), "wait");
+  assert.equal(act({ crCheck: { conclusion: "success", title: "Finished", minutesAgo: 2 }, reviewRequests: { count: 0, minutesSinceLast: null } }), "wait");
+  assert.equal(act({ crCheck: SKIPPED, labels: ["bot-fix", "pipeline-test"], reviewRequests: { count: 0, minutesSinceLast: null } }), "request-review");
+  assert.match(decide({ ...S0, crCheck: SKIPPED, hoursSincePush: 7, reviewRequests: { count: 6, minutesSinceLast: 50 } }).reason, /asked 6 times/);
   assert.equal(act({ ci: "pending" }), "wait");
   assert.equal(act({ ci: "missing" }), "wait");
   assert.equal(act({ ci: "missing", hoursSincePush: 7 }), "flag");
@@ -291,6 +314,24 @@ test("U-30 router: merges only on green CI + clean CodeRabbit on HEAD; responds,
   assert.equal(act({ labels: ["bot-fix", "parked-upstream-change"], daysOpen: 4 }), "flag");
   assert.equal(act({ labels: ["bot-fix", "pipeline-test"] }), "would-merge");
   assert.equal(act({ labels: ["bot-fix", "pipeline-test"], ci: "failure" }), "flag");
+  // The request comment: the command alone on its line, a per-HEAD marker, no mention of the owner.
+  const sha = "a".repeat(40);
+  const body = reviewRequestBody(sha);
+  assert.equal(body.split("\n")[0], "@coderabbitai review");
+  assert.ok(body.includes(`<!-- rm-cr-review-requested:${sha} -->`));
+  assert.ok(!/@(?!coderabbitai\b)/.test(body));
+  assert.throws(() => reviewRequestBody("abc"));
+  // Requests are counted per HEAD and only from the bot's own comments.
+  const now = Date.parse("2026-12-11T12:00:00Z");
+  const mine = (c) => c.user?.login === "raisemark-bot[bot]";
+  const comments = [
+    { user: { login: "raisemark-bot[bot]" }, created_at: "2026-12-11T10:00:00Z", body },
+    { user: { login: "raisemark-bot[bot]" }, created_at: "2026-12-11T11:30:00Z", body },
+    { user: { login: "someone" }, created_at: "2026-12-11T11:59:00Z", body },
+    { user: { login: "raisemark-bot[bot]" }, created_at: "2026-12-11T11:59:00Z", body: reviewRequestBody("b".repeat(40)) },
+  ];
+  assert.deepEqual(reviewRequestsFor(comments, mine, sha, now), { count: 2, minutesSinceLast: 30 });
+  assert.deepEqual(reviewRequestsFor([], mine, sha, now), { count: 0, minutesSinceLast: null });
 });
 
 test("U-31 store sync: marks live once, reports rejections once, never submits during a review or below the live version", async () => {
