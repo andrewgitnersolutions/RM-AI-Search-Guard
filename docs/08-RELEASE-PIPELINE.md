@@ -59,8 +59,8 @@ Nothing in GitHub Actions looks at Google Search itself. Cloud servers get "unus
 
 - **The signal watcher** (`signal-watch.yml`, every 6 hours, free) reads public early warnings:
   - **News and blogs:** Search Engine Roundtable, the Google Search, Search Central and Chrome blogs, and 9to5Google's Search feed.
-  - **Your Google Alerts** (optional): RSS feeds whose URLs go in the variable `GOOGLE_ALERTS_FEEDS`.
-  - **Tavily news search** (optional): set the secret `TAVILY_API_KEY`. The free tier gives 1,000 credits a month; this uses about 240.
+  - **Your Google Alerts** (optional): RSS feeds whose URLs go in the secret `GOOGLE_ALERTS_FEEDS`.
+  - **Tavily news search** (optional): set the secret `TAVILYAPI`. The free tier gives 1,000 credits a month; this uses about 240.
   - **Other blockers:** commits to other open-source AI Overview blockers.
 
   **Gemini Decision 1** classifies each new item in its own request, as `search_ui`, `chrome` or `none`, with a calibrated confidence. It writes no text. It only picks among options defined in `scripts/signals/watch.mjs`, so a planted article can at worst be misclassified; it can't put its own words into the issue or into the detector's searches.
@@ -147,25 +147,26 @@ Every email is a GitHub notification for an `@mention` of `NOTIFY_USER`. Keep *P
 - **Variables** (not secrets): `NOTIFY_USER`, `CWS_PUBLISH_ENABLED`, `CWS_ITEM_ID`, `CWS_PUBLISHER_ID`, `GEMINI_MODEL` (`gemini-4-hydrogen`), `VERTEX_LOCATION` (`global`), `GCP_PROJECT_ID`, `GCP_WIF_PROVIDER`, `GCP_SERVICE_ACCOUNT` (agents' Vertex account) and `GCP_PUBLISHER_SERVICE_ACCOUNT` (Chrome Web Store account).
 - **Secret `GEMINI_DECISIONS_API_KEY`:** a Gemini API key created in Google AI Studio for the owner's billing-enabled project. In the Cloud console, restrict it to the Generative Language API. Optional variable `DECISION_MODEL` (default `gemini-decision-1`).
 - **Optional signal sources:**
-  - variable `GOOGLE_ALERTS_FEEDS` (space-separated Google Alerts RSS URLs; in Google Alerts set *Deliver to* → *RSS feed*);
-  - secret `TAVILY_API_KEY` (free Tavily account).
+  - secret `GOOGLE_ALERTS_FEEDS`: space-separated Google Alerts RSS URLs (in Google Alerts set *Deliver to* → *RSS feed*). It must be a secret, not a variable: run logs on this public repository are public, GitHub prints variable values in them, and each feed URL carries the owner's Google account number;
+  - secret `TAVILYAPI` (free Tavily account).
 
 **The detector's Mac:**
 - Claude desktop with the `raisemark-live-check` scheduled task.
 - Claude in Chrome connected.
 - `gh` signed in as the owner.
 - A local clone of this repository.
-- RaiseMark installed from the Chrome Web Store, with its local settings changed to the Grades 6–8 band: everything hidden but **Web-only search off**. With Web-only on, Google never shows AI Overviews, so there would be nothing to watch.
+- RaiseMark added by hand from the Chrome Web Store on an ordinary (unmanaged) Chrome profile, with its local settings changed to the Grades 6–8 band: everything hidden but **Web-only search off**. With Web-only on, Google never shows AI Overviews, so there would be nothing to watch.
 
 **Google Cloud (owner's project, billing on, budget alert set):**
 
-- **APIs enabled:** Vertex AI, Chrome Web Store, IAM Credentials, Security Token Service.
+- **APIs enabled:** Vertex AI, Generative Language (for the Decision 1 key), Chrome Web Store, IAM Credentials, Security Token Service.
 - **Workload Identity pool and provider:**
-  - It trusts GitHub's OIDC issuer only for this repository on `refs/heads/main` and `refs/heads/staging`.
-  - The provider maps `google.subject = assertion.sub`, plus `repository` and `ref` attributes.
+  - It trusts GitHub's OIDC issuer only for this repository, matched by its numeric owner and repository IDs (`repository_owner_id`, `repository_id`), on `refs/heads/main` and `refs/heads/staging`.
+  - The provider maps `google.subject = assertion.sub`, plus `repository`, `repository_id` and `ref` attributes.
+  - This repository was created after July 15, 2026, so GitHub's subject claims carry the numeric IDs too: `repo:andrewgitnersolutions@246602164/RM-AI-Search-Guard@1465969418:…` (written `<subject>` below). Check the live prefix with `gh api repos/<owner>/<repo>/actions/oidc/customization/sub`.
 - **Service accounts:**
-  - **`raisemark-agent`** has `roles/aiplatform.user`. Only the subject `repo:<owner>/<repo>:ref:refs/heads/main` may impersonate it (the agent jobs).
-  - **`raisemark-publisher`** has no project roles. Only the subject `repo:<owner>/<repo>:environment:production` may impersonate it (the store jobs).
+  - **`raisemark-agent`** has `roles/aiplatform.user`. Only the subject `<subject>:ref:refs/heads/main` may impersonate it (the agent jobs).
+  - **`raisemark-publisher`** has no project roles. Only the subject `<subject>:environment:production` may impersonate it (the store jobs).
   - **Add the publisher's email in the Chrome Web Store dashboard → Account → Service account.** The store allows one per publisher.
 
 ## 8. Costs

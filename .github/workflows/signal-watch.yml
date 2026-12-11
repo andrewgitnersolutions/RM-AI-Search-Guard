@@ -38,10 +38,11 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           NOTIFY_USER: ${{ vars.NOTIFY_USER }}
-          # Optional. The feed URLs are private to the owner, so the script never logs them.
-          GOOGLE_ALERTS_FEEDS: ${{ vars.GOOGLE_ALERTS_FEEDS }}
+          # Optional. A secret, not a variable: this repo's run logs are public and GitHub prints
+          # variable values in them, while each feed URL carries the owner's Google account number.
+          GOOGLE_ALERTS_FEEDS: ${{ secrets.GOOGLE_ALERTS_FEEDS }}
           # Optional (free tier: 1,000 credits a month; this uses about 240).
-          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          TAVILY_API_KEY: ${{ secrets.TAVILYAPI }}
           # Gemini Decisions API (Gemini Developer API only for now, so a key rather than WIF).
           DECISIONS_API_KEY: ${{ secrets.GEMINI_DECISIONS_API_KEY }}
           DECISION_MODEL: ${{ vars.DECISION_MODEL }}
