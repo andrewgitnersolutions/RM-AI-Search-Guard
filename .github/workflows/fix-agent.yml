@@ -24,6 +24,16 @@ on:
         description: Pipeline test. Label the PR pipeline-test so it never merges.
         type: boolean
         default: false
+      source:
+        description: Who started it. The detector on the owner's Mac sets "detector".
+        type: choice
+        options: [owner, detector]
+        default: owner
+      reason:
+        description: Optional one-line note from whoever started it (what leaked, on which test search).
+        required: false
+        type: string
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -62,6 +72,14 @@ jobs:
           open=$(gh pr list --repo "$GITHUB_REPOSITORY" --base staging --label bot-fix --state open --json labels \
             --jq '[.[] | select([.labels[].name] | index("parked-upstream-change") | not)] | length')
           if [ "$open" -gt 0 ]; then echo "::error::A bot fix PR is already open. Merge, close or park it first."; exit 1; fi
+      - name: At most 3 fix-agent runs a day (circuit breaker for automatic starts)
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          today=$(date -u +%F)
+          runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow fix-agent.yml --created ">=$today" --limit 50 --json databaseId \
+            --jq "[.[] | select(.databaseId != $GITHUB_RUN_ID)] | length")
+          if [ "$runs" -ge 3 ]; then echo "::error::3 fix-agent runs already started today (UTC). Try again tomorrow or raise the cap."; exit 1; fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -91,6 +109,8 @@ jobs:
           ID: ${{ steps.prep.outputs.id }}
           NOTIFY_USER: ${{ vars.NOTIFY_USER }}
           PIPELINE_TEST: ${{ inputs.pipeline_test }}
+          SOURCE: ${{ inputs.source }}
+          REASON: ${{ inputs.reason }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -99,6 +119,10 @@ jobs:
           {
             echo "@$NOTIFY_USER the fix agent started on a leaked \`$SURFACE\` element (\`$LANG_IN\`)."
             echo
+            if [ "$SOURCE" = "detector" ]; then who="the detector on your Mac, which saw the leak in a real browser"; else who="you"; fi
+            # The note is free text, so keep only plain characters before it goes into the PR.
+            note=$(printf '%s' "$REASON" | tr -cd '[:alnum:] .,:;()/?=-' | cut -c1-200)
+            echo "- Started by: $who${note:+ ($note)}"
             echo "- Sanitized fixture: \`tests/browser/fixtures/bot-$ID.html\`"
             echo "- Bot case: \`tests/browser/bot-cases/$ID.json\` (checked by B-20)"
             echo "- Run: $RUN_URL"

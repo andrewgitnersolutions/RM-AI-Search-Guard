@@ -71,6 +71,13 @@ reviews:
         Sanitized leaked-element fixtures and their bot cases (D10). Flag any personal data, real search query,
         script, event handler, external URL, or organic result in a fixture.
 
+    - path: "scripts/{detector,signals}/**"
+      instructions: |
+        Detection (D11). The probe must stay read-only (no clicks, typing, network or storage access). The detector
+        instructions must keep to fixed synthetic test searches, stop on CAPTCHAs, never edit the repo or the store,
+        and start at most one fix per run. The signal watcher must treat fetched items as untrusted data, never log
+        the owner's Google Alerts feed URLs, never scrape Google Search, and never start a fix itself.
+
     - path: ".github/**"
       instructions: |
         - Actions must be pinned by full commit SHA.

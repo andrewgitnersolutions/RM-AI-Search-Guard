@@ -1,16 +1,32 @@
 # 08 — Automated Fix & Release Pipeline
 
-**Status (2026-12-10):** built and tested offline. The Chrome Web Store kill switch `CWS_PUBLISH_ENABLED` is **off** (dry run) until the owner turns it on. The Chromebook canary isn't built yet. Owner decisions: **D9** (only CI release jobs touch the store) and **D10** (bots edit only `src/shared/google-dom.json`) in `docs/07` §2.
+**Status (2026-12-10):** built and tested offline. The Chrome Web Store kill switch `CWS_PUBLISH_ENABLED` is **off** (dry run) until the owner turns it on. The Chromebook canary isn't built yet; until it is, the detector runs on the owner's Mac. Owner decisions in `docs/07` §2:
+- **D9:** only CI release jobs touch the store;
+- **D10:** bots edit only `src/shared/google-dom.json`;
+- **D11:** detection and fix starts are automatic.
 
-Google changes its Search markup often. When an AI surface starts leaking past RaiseMark, this pipeline turns one pasted example of the leaked element into a tested selector update, a GitHub Release and a Chrome Web Store submission, with no human approval step. You get an email at each step.
+Google changes its Search markup often. When an AI surface starts leaking past RaiseMark, this pipeline:
+1. notices it on its own;
+2. turns one captured example of the leaked element into a tested selector update;
+3. ships it as a GitHub Release and a Chrome Web Store submission.
+
+There is no human approval step. You get an email when an agent starts work and at each later step.
+
+## 0. How often things change (measured 2026-12-10)
+
+- **Chrome itself:** since Chrome 153 (September 8, 2026), a major version ships every 2 weeks, about 2 a month. Each has a Beta 3 weeks earlier, plus several small security updates a week. Most can't affect RaiseMark, which uses only stable extension APIs. What matters are Chrome's own AI features, such as the address-bar AI Mode button, the `AIModeSettings` policy and Gemini in Chrome. Those come a few times a year and need code changes, so the signal watcher reports them to the owner instead of starting the bot.
+- **Google Search's AI markup:** Google publishes no change log. The most-starred open-source AI Overview blocker (`zbarnz/Google_AI_Overviews_Blocker`) shipped fixes for Google changes in about 6–8 bursts over the 14 months to December 2026, recently about once a month, often 2–4 fixes in a week. **Expect the fix agent to start about 1–2 times a month, sometimes several times in one week.**
 
 ## 1. How a fix flows
 
-1. **You start it.** Actions → **fix-agent** → *Run workflow* on `main`, or from a terminal:
+1. **Something starts it.**
+   - **Normally the detector does** (§2): it saw a leak in a real browser on two test searches, or on two runs in a row.
+   - **You can still start it by hand** with Actions → **fix-agent** → *Run workflow* on `main`, or from a terminal:
    ```bash
    gh workflow run fix-agent.yml --ref main -f surface=overview -f lang=en -f snippet="$(pbpaste)"
    ```
-   Inputs: the leaked element's `outerHTML` (DevTools → right-click the element → *Copy* → *Copy outerHTML*), the surface (`overview`, `aimode` or `aux`) and the Google UI language (`en` or `es`). Only the owner (`NOTIFY_USER`) can start it, and only one unparked bot PR can be open at a time.
+   - **Inputs:** the leaked element's `outerHTML` (DevTools → right-click the element → *Copy* → *Copy outerHTML*), the surface (`overview`, `aimode` or `aux`) and the Google UI language (`en` or `es`).
+   - **Limits:** only the owner's GitHub account (`NOTIFY_USER`) can start it; the detector uses that account's `gh` login on the Mac. Only one unparked bot PR can be open at a time, and there are at most 3 runs a day.
 2. **Sanitize and open a draft PR.** `scripts/bot/sanitize-snippet.mjs` strips the snippet in a JavaScript-off, offline Chromium. It drops scripts, styles, images, organic results, search inputs, links outside Google, and any text that isn't a short heading, tab or button label. The result is committed as `tests/browser/fixtures/bot-<id>.html` plus `tests/browser/bot-cases/<id>.json`, and a **draft PR to `staging`** opens with an `@mention`. That mention is your "agent started" email, with the PR link.
 3. **Propose selectors.** `scripts/bot/fix-agent.mjs` asks **Gemini 4 Hydrogen on Vertex AI** (`gemini-4-hydrogen`, JSON-schema output) for at most 5 additions to `src/shared/google-dom.json`. The script validates them, writes the file, and runs the build plus every static, unit and bot browser test. If they fail, it feeds the failure back once. It then marks the PR ready, or parks it (`parked-upstream-change` + `needs-human`) when the leak can't be fixed by data alone.
 4. **Review.** `ci-gate` runs on the PR and CodeRabbit reviews it. If CodeRabbit posts actionable comments, the **bot-router** starts the **response-agent**. That agent revises the additions or escalates, for at most 3 cycles, and never resolves or dismisses review threads.
@@ -31,7 +47,31 @@ Google changes its Search markup often. When an AI surface starts leaking past R
    - It posts the `raisemark/live-check` status plus a PR comment.
    - On a CAPTCHA or "unusual traffic" page it records **INCONCLUSIVE** and never tries to get past it.
 
-## 2. What a bot may change (D10)
+## 2. Detection (D11)
+
+Nothing in GitHub Actions looks at Google Search itself. Cloud servers get "unusual traffic" CAPTCHAs, automated searching goes against Google's terms, and getting past either is forbidden (AGENTS.md). Detection has two parts:
+
+- **The signal watcher** (`signal-watch.yml`, every 6 hours, free) reads public early warnings:
+  - **News and blogs:** Search Engine Roundtable, the Google Search, Search Central and Chrome blogs, and 9to5Google's Search feed.
+  - **Your Google Alerts** (optional): RSS feeds whose URLs go in the variable `GOOGLE_ALERTS_FEEDS`.
+  - **Tavily news search** (optional): set the secret `TAVILY_API_KEY`. The free tier gives 1,000 credits a month; this uses about 240.
+  - **Other blockers:** commits to other open-source AI Overview blockers.
+
+  Gemini triages new items as `search-ui`, `chrome` or `none`. Google-side signals go into the **Detector signals** issue: it's edited in place, so updates send no email, and each signal suggests a test search. A likely Chrome-side change opens a `needs-human` issue that emails you. Signals never start a fix.
+- **The detector** is a Claude desktop scheduled task on the owner's Mac (`raisemark-live-check`, 9am and 5pm, Sonnet 5.5). Its instructions are reviewed in [`scripts/detector/DETECTOR.md`](../scripts/detector/DETECTOR.md). In the owner's Chrome, with RaiseMark from the store, it does this each run:
+  - runs two English and two Spanish test searches, plus up to three signal searches;
+  - takes a screenshot of each and runs the read-only probe [`scripts/detector/probe.js`](../scripts/detector/probe.js) to list visible AI-labelled elements;
+  - checks that organic results and the search box stay visible, and that AI Mode URLs still redirect.
+
+  Then it decides:
+  - **Confirmed, fixable leak** (2 searches, or 2 runs in a row, and no bot PR already open for it): it extracts the element and starts the fix agent, whose draft PR emails you.
+  - **A leak inside the search box, over-hiding, a broken redirect, or RaiseMark not running:** it opens a `needs-human` issue that emails you, once per problem.
+  - **A CAPTCHA:** the run is inconclusive and it does nothing.
+  - **After a publish,** it also posts `raisemark/live-check`.
+
+  **Limit:** it only runs while the Mac is awake with Claude and Chrome open. A change that appears overnight is caught at the next run. The Chromebook canary will remove this limit later.
+
+## 3. What a bot may change (D10)
 
 Only these, enforced by `scripts/bot/check-allowlist.mjs` in `ci-gate` and again before the response agent runs:
 
@@ -48,19 +88,22 @@ Everything else (code, tests, workflows, `static-guard.css`, the safety guard, `
 
 Bot-added selectors hide through the JavaScript sweep, not `static-guard.css`. A new layout may flash briefly before the first sweep until a human mirrors the selector into the CSS.
 
-## 3. Privacy
+## 4. Privacy
 
-- **Capture snippets only from a synthetic query** on a test account (for example "how do volcanoes form"), **never from a student device or a real student search.** The sanitized fixture is committed to this **public** repository, and Actions logs are public too.
+- **Capture snippets only from a synthetic query** (for example "how do volcanoes form"), **never from a student device or a real student search.** The detector only runs its fixed test searches and signal searches that pass a strict character check. The sanitized fixture is committed to this **public** repository, and Actions logs are public too.
+- The signal watcher reads only public web pages and, if you set them up, your own Google Alerts feeds (it never logs their URLs) and Tavily searches with fixed query text.
 - The model sees only the sanitized fixture, the current `google-dom.json` and the rules. It never sees a student, a device, a URL with a query, or any district data. The extension itself is unchanged: it still sends nothing anywhere (`PRIVACY.md`).
 - Model calls go from GitHub Actions to Vertex AI in the owner's Google Cloud project, through keyless Workload Identity Federation. No key is stored in GitHub.
 
-## 4. The emails you get
+## 5. The emails you get
 
 Every email is a GitHub notification for an `@mention` of `NOTIFY_USER`. Keep *Participating and @mentions* email on in GitHub settings.
 
 | When | Where | Says |
 |---|---|---|
-| Agent starts | New draft PR | Surface, language, fixture, run link |
+| Agent starts (by the detector or by you) | New draft PR | Who started it, surface, language, fixture, run link |
+| Detector finds something the bot can't fix | New `needs-human` issue | What it saw, on which test search |
+| Signal watcher sees a likely Chrome-side change | New `needs-human` issue | Source link and why it matters |
 | Agent finishes | PR comment | Entries added (or parked) and the model's reasoning, quoted |
 | Response agent revises or escalates | PR comment | New entries or why it stopped |
 | PR stuck or failed | PR comment + `needs-human` | Which rule fired |
@@ -70,28 +113,39 @@ Every email is a GitHub notification for an `@mention` of `NOTIFY_USER`. Keep *P
 | Release blocked | New `needs-human` issue | Run link; nothing was published |
 | Browser check | Release PR comment + `raisemark/live-check` status | PASS, FAIL or INCONCLUSIVE per check |
 
-## 5. Controls and emergencies
+## 6. Controls and emergencies
 
 - **Kill switch:** repository variable `CWS_PUBLISH_ENABLED`. Anything but `true` makes every store step a dry run that only reads `fetchStatus`.
 - **Pause bots:** add `needs-human` to a bot PR (the router leaves it alone), or close it.
+- **Pause detection:** pause the `raisemark-live-check` scheduled task in Claude, and/or disable the **signal-watch** workflow in Actions.
 - **Emergency revert** (owner only): Actions → **emergency-revert** with `to_tag` (an earlier pipeline release, for example `v1.0.4`).
   - It first cancels a submission still in review (unless you untick `cancel_pending`).
   - It then restores `src/` and the bot fixtures and cases from that tag on `staging`. The release workflow ships them as the next, higher version, because the store never accepts a lower one.
 - **Human changes** still go through a PR to `main` with `dist/` promoted, as before. They ship with the next bot release, or right away from Actions → **release** → *Run workflow* with `dry_run` unticked.
 - **Rehearsal:** run **release** with `dry_run` ticked (the default). It builds, tests and zips, then only reads the store status. Or run **fix-agent** with `pipeline_test` ticked: the PR goes through review but never merges.
 
-## 6. Setup reference
+## 7. Setup reference
 
 **GitHub (repository settings):**
 
 - **Branches:** `main` and `staging`. Both have a ruleset: PR required, `ci-gate` required, no force-push or deletion, and the RaiseMark Bot App as the only bypass.
 - **Environment:** `production`, deployment branches `main` and `staging`.
-- **Labels:** `bot-fix`, `needs-human`, `parked-upstream-change`, `pipeline-test`.
+- **Labels:** `bot-fix`, `needs-human`, `parked-upstream-change`, `pipeline-test`, `signal`.
 - **GitHub App "RaiseMark Bot"** (installed on this repository only):
   - **Read and write:** Contents, Pull requests, Issues, Commit statuses, and Workflows. The release merges `main`'s workflow edits into `staging`, and GitHub refuses that push from an App without Workflows.
   - **Read:** Actions, Checks.
   - The App's client ID goes in the variable `BOT_APP_CLIENT_ID` and its private key in the secret `BOT_APP_PRIVATE_KEY`.
 - **Variables** (not secrets): `NOTIFY_USER`, `CWS_PUBLISH_ENABLED`, `CWS_ITEM_ID`, `CWS_PUBLISHER_ID`, `GEMINI_MODEL` (`gemini-4-hydrogen`), `VERTEX_LOCATION` (`global`), `GCP_PROJECT_ID`, `GCP_WIF_PROVIDER`, `GCP_SERVICE_ACCOUNT` (agents' Vertex account) and `GCP_PUBLISHER_SERVICE_ACCOUNT` (Chrome Web Store account).
+- **Optional signal sources:**
+  - variable `GOOGLE_ALERTS_FEEDS` (space-separated Google Alerts RSS URLs; in Google Alerts set *Deliver to* → *RSS feed*);
+  - secret `TAVILY_API_KEY` (free Tavily account).
+
+**The detector's Mac:**
+- Claude desktop with the `raisemark-live-check` scheduled task.
+- Claude in Chrome connected.
+- `gh` signed in as the owner.
+- A local clone of this repository.
+- RaiseMark installed from the Chrome Web Store, with its local settings changed to the Grades 6–8 band: everything hidden but **Web-only search off**. With Web-only on, Google never shows AI Overviews, so there would be nothing to watch.
 
 **Google Cloud (owner's project, billing on, budget alert set):**
 
@@ -104,15 +158,20 @@ Every email is a GitHub notification for an `@mention` of `NOTIFY_USER`. Keep *P
   - **`raisemark-publisher`** has no project roles. Only the subject `repo:<owner>/<repo>:environment:production` may impersonate it (the store jobs).
   - **Add the publisher's email in the Chrome Web Store dashboard → Account → Service account.** The store allows one per publisher.
 
-## 7. Costs
+## 8. Costs
 
 - **Free:** GitHub Actions on a public repository, the GitHub App, rulesets, environments, releases and emails; CodeRabbit (open source); the Chrome Web Store API; Workload Identity Federation.
 - **Claude plan usage:** the twice-daily browser check.
-- **Vertex AI tokens:** the only new bill, paid by the owner's Google Cloud project, and only when you start a fix. Each attempt logs its token counts in the PR comment. Check current Gemini pricing in the Google Cloud console.
+- **Free tiers:** Tavily (1,000 credits a month; the watcher uses about 240) and Google Alerts.
+- **Vertex AI tokens:** the only new bill, paid by the owner's Google Cloud project:
+  - fix attempts, about 1–2 fixes a month; each attempt logs its token counts in the PR comment;
+  - one small triage call per watcher run that finds new items.
 
-## 8. Tests
+  Check current Gemini pricing in the Google Cloud console.
 
-See `docs/07` §8 for test IDs: S-08, S-09, U-26–U-32, B-19–B-21b. Run them with `npm test` and `npm run test:browser` like every other test.
+## 9. Tests
+
+See `docs/07` §8 for test IDs: S-08, S-09, U-26–U-33, B-19–B-22c. Run them with `npm test` and `npm run test:browser` like every other test.
 
 **Not covered until the owner finishes setup:**
 - a real store upload;

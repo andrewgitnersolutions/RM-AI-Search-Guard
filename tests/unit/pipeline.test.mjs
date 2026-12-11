@@ -322,3 +322,59 @@ test("U-32 PR report: fixed/parked/revised/escalated comments quote model text w
   assert.ok(fixed.includes("`div.xy`"));
   assert.equal((parked.match(/```/g) ?? []).length, 2, "only the report's own fence");
 });
+
+test("U-33 signal watcher: parses RSS/Atom/Google Alerts feeds, keeps only new AI-related items, triage never alerts twice, and recorded text is defanged", async () => {
+  const w = await import("../../scripts/signals/watch.mjs");
+  const rss = `<rss><channel><title>Feed</title>
+    <item><title><![CDATA[Google tests a new AI Mode button &amp; more]]></title><link>https://example.com/a</link><pubDate>Wed, 09 Dec 2026 10:00:00 GMT</pubDate><description>&lt;p&gt;The AI Mode button moved.&lt;/p&gt;</description></item>
+    <item><title>Ranking update</title><link>https://example.com/b</link><pubDate>Wed, 09 Dec 2026 11:00:00 GMT</pubDate><description>Core update.</description></item>
+  </channel></rss>`;
+  const atom = `<feed><entry><title>Gemini in Chrome</title><link rel="alternate" href="https://example.com/c"/><updated>2026-12-09T12:00:00Z</updated><summary>New Gemini button</summary></entry></feed>`;
+  const alert = `<feed><entry><title type="html">AI Overviews change</title><link href="https://www.google.com/url?rct=j&amp;url=https://news.example/x&amp;ct=ga"/><published>2026-12-09T13:00:00Z</published></entry></feed>`;
+  const a = w.parseFeed(rss);
+  assert.equal(a.length, 2);
+  assert.equal(a[0].title, "Google tests a new AI Mode button & more");
+  assert.equal(a[0].text, "The AI Mode button moved.");
+  assert.equal(a[0].date, "2026-12-09T10:00:00.000Z");
+  assert.equal(w.parseFeed(atom)[0].url, "https://example.com/c");
+  assert.equal(w.parseFeed(alert)[0].url, "https://news.example/x");
+  assert.deepEqual(w.parseFeed("<html>not a feed</html>"), []);
+
+  const since = Date.parse("2026-12-09T09:00:00Z");
+  const items = [
+    ...a.map((i) => ({ ...i, source: "s", kind: "news" })),
+    { title: "old AI news", url: "https://example.com/old", date: "2026-12-01T00:00:00Z", text: "", source: "s", kind: "news" },
+    { title: "zbarnz/x: fix selector", url: "https://github.com/z/c/1", date: "2026-12-09T14:00:00Z", text: "", source: "github:z", kind: "blocker" },
+  ].map((i) => ({ ...i, id: w.itemId(i) }));
+  const kept = w.selectItems(items, since);
+  assert.deepEqual(kept.map((i) => i.url), ["https://github.com/z/c/1", "https://example.com/a"], "ranking news and old items dropped; blocker commits always kept");
+
+  assert.deepEqual(w.alertFeeds("https://www.google.com/alerts/feeds/123456789/987654321 https://evil.example/feed"), [{ id: "google-alert-1", url: "https://www.google.com/alerts/feeds/123456789/987654321", kind: "news" }]);
+  assert.equal(w.cleanQuery("cómo se forman los volcanes?"), "cómo se forman los volcanes?");
+  assert.equal(w.cleanQuery("x; rm -rf / https://evil"), "");
+  assert.ok(!/[@|<>]|https?:/.test(w.cell("hi @owner | <b> https://evil.example ok")));
+
+  const now = Date.parse("2026-12-10T00:00:00Z");
+  const [gh, news] = kept;
+  const verdicts = [
+    { id: gh.id, verdict: "chrome", confidence: "high", surface: "other", query: "ignored", reason: "Chrome adds an AI button @owner https://x.example" },
+    { id: news.id, verdict: "search-ui", confidence: "medium", surface: "aimode", query: "why is the sky blue", reason: "AI Mode button moved" },
+  ];
+  const r1 = w.applyTriage(w.parseState(""), kept, verdicts, now);
+  assert.equal(r1.added.length, 2);
+  assert.equal(r1.chromeAlerts.length, 1);
+  assert.equal(r1.added.find((s) => s.verdict === "chrome").query, "", "only search-ui signals carry a test query");
+  assert.ok(!/@|https?:/.test(r1.chromeAlerts[0].reason));
+  const r2 = w.applyTriage(r1.state, kept, verdicts, now);
+  assert.equal(r2.chromeAlerts.length, 0, "a Chrome alert is raised once");
+  const low = w.applyTriage(w.parseState(""), kept, verdicts.map((v) => ({ ...v, confidence: "low" })), now);
+  assert.equal(low.added.length, 0);
+  assert.deepEqual(new Set(low.state.seen), new Set(kept.map((i) => i.id)), "low-confidence items are still marked seen");
+
+  const body = w.renderBody(r1.state, now);
+  assert.deepEqual(w.parseState(body), r1.state, "state round-trips through the issue body");
+  assert.match(body, /`why is the sky blue`/);
+  assert.deepEqual(w.parseState("<!-- rm-signal-state:!!notbase64 -->"), { seen: [], signals: [], alerted: [] });
+  const later = w.applyTriage(r1.state, [], [], now + 31 * 86_400_000);
+  assert.equal(later.state.signals.length, 0, "signals expire after 30 days");
+});

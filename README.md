@@ -37,7 +37,7 @@
 
 ## How Updates Ship
 
-Selector updates for Google markup changes go through an automated, test-gated pipeline ([`docs/08-RELEASE-PIPELINE.md`](docs/08-RELEASE-PIPELINE.md)). A maintainer pastes one example of a leaked AI element, captured on a synthetic test query, never from a student device. A bot then proposes new entries for [`src/shared/google-dom.json`](src/shared/google-dom.json), the only file bots may change. The update merges and is submitted to the Chrome Web Store only after every static, unit and browser test passes and an automated code review finds nothing to fix.
+Selector updates for Google markup changes go through an automated, test-gated pipeline ([`docs/08-RELEASE-PIPELINE.md`](docs/08-RELEASE-PIPELINE.md)). A scheduled detector runs fixed test searches in a maintainer's browser, never on student devices, guided by public news signals. When it confirms that an AI element is leaking, it captures one example of the element. A bot then proposes new entries for [`src/shared/google-dom.json`](src/shared/google-dom.json), the only file bots may change. The update merges and is submitted to the Chrome Web Store only after every static, unit and browser test passes and an automated code review finds nothing to fix.
 
 The Organic Results Safety Guard, the permissions and all extension code stay human-reviewed. Each release on GitHub carries the exact zip sent to the store and its SHA-256 checksum. Chrome installs updates automatically, so districts don't need to do anything.
 

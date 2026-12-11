@@ -1,0 +1,52 @@
+# Signal watcher (D11): every 6 hours, read free public sources (Google and Chrome news feeds,
+# the owner's optional Google Alerts RSS feeds, optional Tavily news search, other AI Overview
+# blockers' commits), have Gemini triage new items, and keep the "Detector signals" issue up to
+# date for the detector on the owner's Mac. It never looks at Google Search and never starts a fix.
+name: signal-watch
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: signal-watch
+  cancel-in-progress: false
+jobs:
+  watch:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      - name: Collect, triage and record signals
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          NOTIFY_USER: ${{ vars.NOTIFY_USER }}
+          # Optional. The feed URLs are private to the owner, so the script never logs them.
+          GOOGLE_ALERTS_FEEDS: ${{ vars.GOOGLE_ALERTS_FEEDS }}
+          # Optional (free tier: 1,000 credits a month; this uses about 240).
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          VERTEX_LOCATION: ${{ vars.VERTEX_LOCATION }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+        run: node scripts/signals/watch.mjs --hours 8
