@@ -1,0 +1,41 @@
+# Comment on a PR or issue and @mention the owner, so GitHub emails them with a link to it (D9).
+# Inputs travel through env, never into the script text, so PR or model text can't inject shell.
+name: notify
+description: Comment on a PR or issue, mentioning the owner.
+inputs:
+  number:
+    description: PR or issue number.
+    required: true
+  body-file:
+    description: Markdown file with the comment (without the mention).
+    required: false
+    default: ""
+  message:
+    description: One-line message, used when body-file is empty.
+    required: false
+    default: ""
+  user:
+    description: GitHub login to mention (vars.NOTIFY_USER).
+    required: false
+    default: ""
+  token:
+    description: Token allowed to comment (the bot App token).
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        NUMBER: ${{ inputs.number }}
+        BODY_FILE: ${{ inputs.body-file }}
+        MESSAGE: ${{ inputs.message }}
+        NOTIFY_USER: ${{ inputs.user }}
+      run: |
+        set -euo pipefail
+        [[ "$NUMBER" =~ ^[0-9]+$ ]] || { echo "::error::notify: bad number"; exit 1; }
+        mention=""
+        if [[ "$NOTIFY_USER" =~ ^[A-Za-z0-9-]{1,39}$ ]]; then mention="@$NOTIFY_USER "; fi
+        out="$RUNNER_TEMP/notify-$RANDOM.md"
+        if [[ -n "$BODY_FILE" ]]; then { printf '%s' "$mention"; cat "$BODY_FILE"; } > "$out"; else printf '%s%s\n' "$mention" "$MESSAGE" > "$out"; fi
+        gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" -F "body=@$out" > /dev/null

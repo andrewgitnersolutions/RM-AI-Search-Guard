@@ -29,9 +29,11 @@ function fixtureFor(url) {
  * closed and the temporary profile removed before rethrowing, so a failed test can't leak a
  * Chromium process or profile folder.
  * @param {{ dir: string }} target - Build folder.
+ * @param {{ serve?: (url: URL) => string | null }} [opts] - serve: return a page body for a mock
+ * Google URL before the fixture lookup (bot cases compose their page this way), or null to fall through.
  * @returns {Promise<object>} { context, sw, extensionId, requests, close }
  */
-export async function launchWithExtension(target) {
+export async function launchWithExtension(target, opts = {}) {
   const userDataDir = mkdtempSync(path.join(tmpdir(), "rm-pw-"));
   // RM_CHROMIUM_PATH points at a local Chromium / Chrome for Testing build (>= 134) when
   // Playwright's own download isn't available. Branded Chrome can't load unpacked extensions.
@@ -50,6 +52,8 @@ export async function launchWithExtension(target) {
     await context.route(/^https:\/\/(www\.)?google\.com\//, (route) => {
       const url = new URL(route.request().url());
       requests.push(url.href);
+      const served = opts.serve?.(url);
+      if (typeof served === "string") return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: served });
       const file = fixtureFor(url);
       if (!file) return route.fulfill({ status: 404, body: "" });
       return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: readFileSync(path.join(FIXTURES, file), "utf8") });

@@ -1,0 +1,190 @@
+# Fix agent (D10, D11): the owner, or the detector on the owner's Mac, sends a leaked Google AI
+# element; the agent opens a draft PR to staging (its @mention is the "agent started" email). For a
+# detector start, Gemini Decision 1 must first agree the element is an AI feature. Then Gemini on
+# Vertex AI proposes google-dom.json additions; the agent runs the gates and marks the PR ready, or
+# parks it for the owner. Only the owner's account can start it, only from main. The model's
+# output is data, never code.
+name: fix-agent
+on:
+  workflow_dispatch:
+    inputs:
+      snippet:
+        description: outerHTML of the leaked AI element. Capture it on a synthetic query; it is sanitized and committed to this public repo.
+        required: true
+        type: string
+      surface:
+        description: Which kind of AI surface leaked.
+        required: true
+        type: choice
+        options: [overview, aimode, aux]
+      lang:
+        description: Google UI language of the page it leaked on.
+        required: true
+        type: choice
+        options: [en, es]
+      pipeline_test:
+        description: Pipeline test. Label the PR pipeline-test so it never merges.
+        type: boolean
+        default: false
+      source:
+        description: Who started it. The detector on the owner's Mac sets "detector".
+        type: choice
+        options: [owner, detector]
+        default: owner
+      reason:
+        description: Optional one-line note from whoever started it (what leaked, on which test search).
+        required: false
+        type: string
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: fix-agent
+  cancel-in-progress: false
+jobs:
+  fix:
+    if: github.ref == 'refs/heads/main' && github.actor == vars.NOTIFY_USER
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      SURFACE: ${{ inputs.surface }}
+      LANG_IN: ${{ inputs.lang }}
+      SOURCE: ${{ inputs.source }}
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: staging
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+      - uses: ./.github/actions/bot-identity
+        with:
+          app-slug: ${{ steps.app.outputs.app-slug }}
+          token: ${{ steps.app.outputs.token }}
+      - name: Only one unparked bot fix at a time
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --base staging --label bot-fix --state open --json labels \
+            --jq '[.[] | select([.labels[].name] | index("parked-upstream-change") | not)] | length')
+          if [ "$open" -gt 0 ]; then echo "::error::A bot fix PR is already open. Merge, close or park it first."; exit 1; fi
+      - name: At most 3 fix-agent runs a day (circuit breaker for automatic starts)
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          today=$(date -u +%F)
+          runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow fix-agent.yml --created ">=$today" --limit 50 --json databaseId \
+            --jq "[.[] | select(.databaseId != $GITHUB_RUN_ID)] | length")
+          if [ "$runs" -ge 3 ]; then echo "::error::3 fix-agent runs already started today (UTC). Try again tomorrow or raise the cap."; exit 1; fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - id: prep
+        name: Sanitize the snippet into a fixture and bot case, on a new bot/ branch
+        env:
+          SNIPPET: ${{ inputs.snippet }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          id="${SURFACE}-${LANG_IN}-${RUN_ID}"
+          printf '%s' "$SNIPPET" > "$RUNNER_TEMP/raw.html"
+          git switch -c "bot/fix-$id"
+          node scripts/bot/fix-agent.mjs prepare --raw "$RUNNER_TEMP/raw.html" --surface "$SURFACE" --lang "$LANG_IN" --id "$id"
+          rm -f "$RUNNER_TEMP/raw.html"
+          git add "tests/browser/fixtures/bot-$id.html" "tests/browser/bot-cases/$id.json"
+          git commit -m "bot: add leaked-element case $id"
+          git push origin "bot/fix-$id"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+      - id: pr
+        name: Open the draft PR (its @mention is the "agent started" email)
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          ID: ${{ steps.prep.outputs.id }}
+          NOTIFY_USER: ${{ vars.NOTIFY_USER }}
+          PIPELINE_TEST: ${{ inputs.pipeline_test }}
+          REASON: ${{ inputs.reason }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          labels="bot-fix"
+          if [ "$PIPELINE_TEST" = "true" ]; then labels="bot-fix,pipeline-test"; fi
+          {
+            echo "@$NOTIFY_USER the fix agent started on a leaked \`$SURFACE\` element (\`$LANG_IN\`)."
+            echo
+            if [ "$SOURCE" = "detector" ]; then who="the detector on your Mac, which saw the leak in a real browser"; else who="you"; fi
+            # The note is free text, so keep only plain characters before it goes into the PR.
+            note=$(printf '%s' "$REASON" | tr -cd '[:alnum:] .,:;()/?=-' | cut -c1-200)
+            echo "- Started by: $who${note:+ ($note)}"
+            echo "- Sanitized fixture: \`tests/browser/fixtures/bot-$ID.html\`"
+            echo "- Bot case: \`tests/browser/bot-cases/$ID.json\` (checked by B-20)"
+            echo "- Run: $RUN_URL"
+            echo
+            echo "The agent may only append entries to \`src/shared/google-dom.json\` (D10). It merges into \`staging\` on its own only if ci-gate is green and CodeRabbit has no actionable comments; then the release workflow publishes it."
+            if [ "$PIPELINE_TEST" = "true" ]; then echo; echo "**Pipeline test:** labeled \`pipeline-test\`, so it never merges."; fi
+          } > "$RUNNER_TEMP/body.md"
+          url=$(gh pr create --repo "$GITHUB_REPOSITORY" --draft --base staging --head "bot/fix-$ID" \
+            --title "bot: hide leaked $SURFACE element ($LANG_IN)" --body-file "$RUNNER_TEMP/body.md" --label "$labels")
+          echo "number=${url##*/}" >> "$GITHUB_OUTPUT"
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      - name: Run the fix agent (Decision 1 gate for detector starts, then Gemini on Vertex AI)
+        env:
+          ID: ${{ steps.prep.outputs.id }}
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          VERTEX_LOCATION: ${{ vars.VERTEX_LOCATION }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          DECISIONS_API_KEY: ${{ secrets.GEMINI_DECISIONS_API_KEY }}
+          DECISION_MODEL: ${{ vars.DECISION_MODEL }}
+        run: node scripts/bot/fix-agent.mjs fix --id "$ID" --source "$SOURCE" --out "$RUNNER_TEMP/result.json"
+      - id: apply
+        name: Commit the additions and update the PR
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          ID: ${{ steps.prep.outputs.id }}
+          PR: ${{ steps.pr.outputs.number }}
+        run: |
+          set -euo pipefail
+          status=$(jq -r .status "$RUNNER_TEMP/result.json")
+          node scripts/bot/report.mjs fix "$RUNNER_TEMP/result.json" > "$RUNNER_TEMP/report.md"
+          if [ "$status" = "fixed" ]; then
+            git add src/shared/google-dom.json
+            git commit -m "bot: add google-dom entries for $ID"
+            git push origin "bot/fix-$ID"
+          fi
+          if [ "$status" = "fixed" ] || [ "$status" = "already-fixed" ]; then
+            gh pr ready "$PR" --repo "$GITHUB_REPOSITORY"
+          else
+            gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label parked-upstream-change --add-label needs-human
+          fi
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/notify
+        with:
+          number: ${{ steps.pr.outputs.number }}
+          body-file: ${{ runner.temp }}/report.md
+          user: ${{ vars.NOTIFY_USER }}
+          token: ${{ steps.app.outputs.token }}
+      - name: On failure, flag the PR for the owner
+        if: failure() && steps.pr.outputs.number != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR: ${{ steps.pr.outputs.number }}
+        run: gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label needs-human
+      - if: failure() && steps.pr.outputs.number != ''
+        uses: ./.github/actions/notify
+        with:
+          number: ${{ steps.pr.outputs.number }}
+          message: "the fix agent run failed before it finished; see ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Nothing will merge until you remove `needs-human`."
+          user: ${{ vars.NOTIFY_USER }}
+          token: ${{ steps.app.outputs.token }}

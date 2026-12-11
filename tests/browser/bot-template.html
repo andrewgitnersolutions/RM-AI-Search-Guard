@@ -1,0 +1,49 @@
+<!doctype html>
+<!-- Locked page for bot cases (B-19, B-20): a hand-written results page with six organic results,
+     the search box and the core tabs. tests/helpers/bot-cases.mjs puts a sanitized bot fixture into
+     the slot for its surface. Bots can't edit this file (scripts/bot/check-allowlist.mjs), so they
+     can't weaken what B-20 checks. Every rmt-* element must stay visible. -->
+<html lang="{{LANG}}">
+<head>
+  <meta charset="utf-8">
+  <title>rm bot case - Google Search</title>
+</head>
+<body>
+  <div id="main">
+    <div id="searchform">
+      <form role="search" id="rmt-search-form" action="/search">
+        <textarea name="q" id="rmt-q">rm bot case</textarea>
+        <button type="submit" id="rmt-submit" aria-label="Google Search">Search</button>
+      </form>
+    </div>
+    <div id="top_nav">
+      <div role="list" id="rmt-nav-list">
+        <div role="listitem" id="rmt-tab-all"><a href="/search?q=x">All</a></div>
+        <div role="listitem" id="rmt-tab-images"><a href="/search?q=x&amp;udm=2">Images</a></div>
+        <div role="listitem" id="rmt-tab-news"><a href="/search?q=x&amp;tbm=nws">News</a></div>
+      </div>
+      <!--RM-SLOT-aimode-->
+    </div>
+    <div id="cnt">
+      <div id="rcnt">
+        <div id="center_col">
+          <div id="search">
+            <div id="rso">
+              <!--RM-SLOT-overview-->
+              <div class="g" id="rmt-r1"><a href="https://example.com/1"><h3 class="LC20lb">Result one</h3></a></div>
+              <div class="g" id="rmt-r2"><a href="https://example.com/2"><h3 class="LC20lb">Result two</h3></a></div>
+              <div class="g" id="rmt-r3"><a href="https://example.com/3"><h3 class="LC20lb">Result three</h3></a></div>
+              <!--RM-SLOT-aux-->
+              <div class="related-question-pair" id="rmt-paa"><span>What is photosynthesis?</span></div>
+              <div class="g" id="rmt-r4"><a href="https://example.com/4"><h3 class="LC20lb">Result four</h3></a></div>
+              <div class="g" id="rmt-r5"><a href="https://example.com/5"><h3 class="LC20lb">Result five</h3></a></div>
+              <div class="g" id="rmt-r6"><a href="https://example.com/6"><h3 class="LC20lb">Result six</h3></a></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="botstuff"><a id="rmt-footer-link" href="https://example.com/help">Help</a></div>
+  </div>
+</body>
+</html>

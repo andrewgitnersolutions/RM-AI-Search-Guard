@@ -1,0 +1,100 @@
+# Emergency revert (D9): owner-only. Optionally cancels a submission still in Chrome Web Store
+# review, then restores src/ (plus the bot fixtures and cases) from an earlier release tag on
+# staging. That push starts the release workflow, which ships the old code as a new, higher
+# version (the store never accepts a lower one). To stop all store changes instead, set the
+# CWS_PUBLISH_ENABLED repository variable to false.
+name: emergency-revert
+on:
+  workflow_dispatch:
+    inputs:
+      to_tag:
+        description: Release tag whose src/ to restore, e.g. v1.0.4. Pick one made by this pipeline.
+        required: true
+        type: string
+      cancel_pending:
+        description: First cancel a submission that is still in Chrome Web Store review.
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  cancel:
+    if: github.ref == 'refs/heads/main' && github.actor == vars.NOTIFY_USER && inputs.cancel_pending
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - id: gauth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_PUBLISHER_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/chromewebstore
+          access_token_lifetime: 900s
+          create_credentials_file: false
+      - name: Cancel the pending submission (dry run unless CWS_PUBLISH_ENABLED is "true")
+        env:
+          CWS_ACCESS_TOKEN: ${{ steps.gauth.outputs.access_token }}
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_ITEM_ID: ${{ vars.CWS_ITEM_ID }}
+          CWS_PUBLISH_ENABLED: ${{ vars.CWS_PUBLISH_ENABLED }}
+        run: node scripts/release/cws.mjs cancel | tee -a "$GITHUB_STEP_SUMMARY"
+  restore:
+    needs: cancel
+    if: >-
+      always() && github.ref == 'refs/heads/main' && github.actor == vars.NOTIFY_USER &&
+      (needs.cancel.result == 'success' || needs.cancel.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: staging
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+      - uses: ./.github/actions/bot-identity
+        with:
+          app-slug: ${{ steps.app.outputs.app-slug }}
+          token: ${{ steps.app.outputs.token }}
+      - name: Restore src/, bot fixtures and bot cases from the tag, and push to staging
+        env:
+          TO_TAG: ${{ inputs.to_tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TO_TAG" =~ ^v[0-9]+(\.[0-9]+){0,3}$ ]] || { echo "::error::to_tag must look like v1.2.3"; exit 1; }
+          git fetch origin --tags
+          git rev-parse --verify --quiet "refs/tags/$TO_TAG^{commit}" > /dev/null || { echo "::error::no tag $TO_TAG"; exit 1; }
+          cur=$(jq -r .version src/manifest.json)
+          git restore --source="$TO_TAG" --staged --worktree -- src tests/browser/bot-cases tests/browser/fixtures
+          # Keep today's version number in the restored manifest and Options badge, so they still
+          # agree with package.json (S-09); the release workflow then bumps above the latest release.
+          CUR="$cur" node -e '
+            const fs = require("fs");
+            const m = JSON.parse(fs.readFileSync("src/manifest.json", "utf8")).version;
+            const swap = (f, a, b) => { const t = fs.readFileSync(f, "utf8"); if (!t.includes(a)) throw new Error(`${f}: ${a} not found`); fs.writeFileSync(f, t.replace(a, b)); };
+            swap("src/manifest.json", `"version": "${m}"`, `"version": "${process.env.CUR}"`);
+            swap("src/ui/options.html", `>v${m}<`, `>v${process.env.CUR}<`);
+          '
+          git add src/manifest.json src/ui/options.html
+          if git diff --cached --quiet; then echo "::error::src/ already matches $TO_TAG"; exit 1; fi
+          git commit -m "revert: restore src/ from $TO_TAG (emergency revert)"
+          git push origin HEAD:staging
+          echo "Restored src/ from $TO_TAG on staging. The release workflow ships it as the next version and emails you." >> "$GITHUB_STEP_SUMMARY"

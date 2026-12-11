@@ -21,8 +21,10 @@ A Manifest V3 Chrome extension for K-12 school districts. It hides Google Search
 - **Phase 4 is done** (BP-03, BP-04; BP-11 removed by D6; PR #7, 2026-11-21).
 - **Phase 5 is done** (§4 re-comment audit `R-01`/`R-02`, `O-01` Chrome 134 API floor check, `BP-10` supported versions doc, `BP-15` `v1.0.1` bump without rebuilding/uploading store zip, `BP-16` non-covered surfaces doc, and final doc pass; 2026-11-21). `tests/known-failures.json` has `currentPhase: 5` and empty `failures`. Still open (manual): `M-01`–`M-05` on a managed device (the owner has none yet), `L-01`–`L-07` with the extension loaded on live Google (live strings & Tier 2 selectors were verified read-only without the extension loaded), and `O-02` on Chrome 134.
 - **Red-team security hardening & cleanup pass (2026-11-24):** Closed DNR redirect gaps (`/webhp`, root `/?`, percent-encoded `udm=50`, empty `udm=` shadowing Rule 120, `sub_frame` coverage), aligned `static-guard.css` safety-guard exclusions, scoped `isAlreadyHidden()` to active categories + isolated-world `WeakMap` display restore, hardened `handleRuntimeMessage()` sender/detail/delta checks, tightened `extension_pages` CSP (`connect-src 'self'`), blocked invalid Policy Generator exports, and pruned dead code/styles. Still open (manual): `M-01`–`M-05`, `L-07`, and `O-02`.
+- Autonomous release pipeline added (2026-12-10); see `docs/08-RELEASE-PIPELINE.md`. Chromebook canary not built yet.
 - **`src/` is the source of truth and `dist/` is build output.** Never hand-edit `dist/`; change `src/` and rebuild. TypeScript runs with `strict: true`; `npm run typecheck` must pass.
 - **Workflow (2026-11-20):** edit `src/` → `npm run build` (writes to the gitignored `build/`) → run the S/U/B tests against `build/` → `npm run promote` copies `build/` to `dist/`. Never write to `dist/` any other way.
+- Bots may change only `src/shared/google-dom.json` plus new `tests/browser/fixtures/bot-*.html` and `tests/browser/bot-cases/*.json` (D10, enforced by `scripts/bot/check-allowlist.mjs`). Bot PRs target `staging`; `main` only fast-forwards to a released `staging` commit.
 - Open owner decisions: see the decisions table in docs/07 §2. Don't act on an unresolved decision; use its stated default only if the owner said to.
 
 ## Hard rules (never, unless the owner explicitly approves in chat)
@@ -32,7 +34,7 @@ A Manifest V3 Chrome extension for K-12 school districts. It hides Google Search
 - Don't send page text, search queries, URLs, user or device identifiers, or precise timestamps anywhere. Analytics stays allowlisted aggregate counts only.
 - No remote code, remote config or remote selector fetching.
 - Don't solve, bypass or retry through Google CAPTCHA / "unusual traffic" pages; record the test as INCONCLUSIVE.
-- Don't upload, publish or submit anything to the Chrome Web Store.
+- Don't upload, publish or submit anything to the Chrome Web Store yourself. Only the `release.yml`, `store-sync.yml` and `emergency-revert.yml` workflows may, using the `production` environment (D9, 2026-12-10).
 - When a phase or task is complete and verified (all required tests pass and `dist/` is promoted if `src/` changed), create a feature branch, commit, push, and open a PR against `main` (never push directly to `main` or force-push). The GitHub repo is **public** — never commit `local-cws/`, secrets, or untracked personal files.
 - The product name is **"RaiseMark: AI Search Controls for K-12"** (short name **"RaiseMark"**), decided 2026-11-20. Don't change it, and never put "Google" or "Chrome" in the title (Chrome Web Store branding rules). The license is standard MIT.
 - Minimum Chrome is **134** (`minimum_chrome_version`, decided 2026-11-20). Don't use a browser API or CSS feature newer than 134 without feature-detecting it. Don't raise the minimum without owner approval: raising it silently cuts off updates for devices below the new floor.

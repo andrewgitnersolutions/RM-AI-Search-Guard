@@ -15,3 +15,6 @@ npm-debug.log*
 # Phase 0 build staging and baseline snapshot
 build/
 baseline-dist/
+
+# Google credentials written by google-github-actions/auth in CI; never commit them
+gha-creds-*.json

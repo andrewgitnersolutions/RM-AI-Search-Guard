@@ -1,0 +1,48 @@
+# ci-gate (D9/D10): the required status check on main and staging. Typecheck, build, static +
+# unit tests, browser tests (mock Google only), the google-dom.json validator, and, for bot/*
+# branches, the bot allowlist. Runs without secrets; fork PRs get a read-only token.
+name: ci-gate
+on:
+  pull_request:
+    branches: [main, staging]
+  push:
+    branches: [main, staging]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  ci-gate:
+    name: ci-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Bot allowlist (bot/* branches only)
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'bot/')
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/bot/check-allowlist.mjs "$BASE_SHA" "$HEAD_SHA"
+      - run: node scripts/bot/validate-google-dom.mjs
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Static and unit tests
+        env:
+          # staging holds bot changes whose dist/ is promoted by the release workflow, so S-02b
+          # (dist/ == fresh build) only applies to main and to release commits.
+          RM_PRE_PROMOTE: ${{ (github.base_ref == 'staging' || (github.event_name == 'push' && github.ref == 'refs/heads/staging' && !startsWith(github.event.head_commit.message, 'release:'))) && '1' || '' }}
+        run: npm test
+      - run: npx playwright install --with-deps chromium
+      - name: Browser tests (mock Google pages only)
+        run: npm run test:browser

@@ -7,7 +7,7 @@
  * and a fixed esbuild version from package-lock.json.
  */
 import { build } from "esbuild";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { cp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -83,6 +83,36 @@ const STATIC_FILES = [
   "ui/shared.css",
 ];
 
+// The manifest is the single source of the version (D10): code fallbacks get it as a literal, and
+// scripts/release/bump-version.mjs only has to edit the manifest, package files and the Options badge.
+const VERSION = JSON.parse(readFileSync(path.join(SRC, "manifest.json"), "utf8")).version;
+
+/**
+ * esbuild plugin that bundles src/shared/google-dom.json with only each entry's `value`, so the
+ * provenance notes (`fragile`, `$comment`) stay in the repo and out of students' browsers.
+ * selectors.ts reads only `.value`, so behavior is identical with or without the notes.
+ * Fails the build (throws) if the JSON doesn't parse, so a broken data file is never shipped.
+ */
+const stripGoogleDomNotes = {
+  name: "strip-google-dom-notes",
+  setup(b) {
+    b.onLoad({ filter: /[\\/]src[\\/]shared[\\/]google-dom\.json$/ }, async (args) => {
+      const data = JSON.parse(readFileSync(args.path, "utf8"));
+      const strip = (node) => {
+        if (Array.isArray(node)) return node.map(strip);
+        if (node && typeof node === "object") {
+          if (typeof node.value === "string") return { value: node.value };
+          return Object.fromEntries(
+            Object.entries(node).filter(([k]) => !k.startsWith("$")).map(([k, v]) => [k, strip(v)])
+          );
+        }
+        return node;
+      };
+      return { contents: JSON.stringify(strip(data)), loader: "json" };
+    });
+  },
+};
+
 /**
  * Shared esbuild options. Chrome 134 is the minimum (AGENTS.md, D4), so no
  * syntax is lowered below it. Comments in src/ are dropped from the output;
@@ -96,6 +126,8 @@ const COMMON = {
   legalComments: "none",
   logLevel: "warning",
   absWorkingDir: ROOT,
+  define: { __RM_VERSION__: JSON.stringify(VERSION) },
+  plugins: [stripGoogleDomNotes],
 };
 
 /**

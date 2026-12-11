@@ -1,0 +1,83 @@
+{
+  "$comment": "Bot-editable Google DOM data (D10, 2026-12-10). The only src/ file the fix and response agents may change, and only by adding entries (scripts/bot/check-allowlist.mjs). Validated by scripts/bot/validate-google-dom.mjs (test U-26) and in Chromium by B-19. Each entry's fragile note replaces the old // FRAGILE comment. Everything else in shared/selectors.ts (safety guard, leak detector, heading/text candidates, container ancestors, AI Mode hrefs, PAA cards) stays code-locked.",
+  "schemaVersion": 1,
+  "aiOverviews": {
+    "directSelectors": [
+      { "value": "[data-attrid=\"AIOverview\"]", "fragile": "google-dom, last verified 2026-11-21: legacy Tier 1 attribute, 0 live matches, kept as fallback" },
+      { "value": "[data-async-type=\"aiOverview\"]", "fragile": "google-dom, last verified 2026-11-21: legacy Tier 1 attribute, 0 live matches, kept as fallback" }
+    ],
+    "localizedDirectSelectors": {
+      "en": [
+        { "value": "[aria-label=\"AI Overview\"]", "fragile": "google-dom, last verified 2026-11-21: legacy exact aria-label fallback (0 matches on hl=en; live uses div[role=\"heading\"] > strong.WJFise)" }
+      ],
+      "es": [
+        { "value": "[aria-label=\"Visión general creada por IA\"]", "fragile": "google-dom, last verified 2026-11-21: Spanish heading text from live Google (?hl=es / ?hl=es-419)" }
+      ]
+    },
+    "headingTexts": {
+      "en": [
+        { "value": "ai overview", "fragile": "google-dom, last verified 2026-11-21: observed on live Google (?hl=en) in div[role=\"heading\"][aria-level=\"2\"] > strong.WJFise" }
+      ],
+      "es": [
+        { "value": "visión general creada por ia", "fragile": "google-dom, last verified 2026-11-21: observed verbatim on live Google (?hl=es and ?hl=es-419)" }
+      ]
+    },
+    "tier2": [
+      { "value": "#eKIzJc", "fragile": "google-dom, last verified 2026-11-21: confirmed on live Google (?hl=en, ?hl=es, ?hl=es-419; 1 match, canonical AIO root)" },
+      { "value": "div.YzCcne[data-mcpr]", "fragile": "google-dom, last verified 2026-11-21: 0 live matches, legacy fallback (never drop [data-mcpr] because bare div.YzCcne matches PAA skeletons)" },
+      { "value": "div[data-mcp=\"18\"]", "fragile": "google-dom, last verified 2026-11-21: 0 live matches, legacy fallback" }
+    ]
+  },
+  "aiModeUi": {
+    "exactTexts": {
+      "en": [
+        { "value": "ai mode", "fragile": "google-dom, last verified 2026-11-21: \"AI Mode\" observed on live Google (?hl=en) nav tab and search-bar button" },
+        { "value": "dive deeper in ai mode", "fragile": "google-dom, last verified 2026-11-21: AI Overview follow-up button label (?hl=en)" },
+        { "value": "ask ai mode", "fragile": "google-dom, last verified 2026-11-21: AI Mode entry button label (?hl=en)" }
+      ],
+      "es": [
+        { "value": "modo ia", "fragile": "google-dom, last verified 2026-11-21: \"Modo IA\" observed verbatim on live Google (?hl=es and ?hl=es-419) nav tab and search-bar button" }
+      ]
+    },
+    "tier2": [
+      { "value": "div.olrp5b", "fragile": "google-dom, last verified 2026-11-21: confirmed on live Google (?hl=en, ?hl=es, ?hl=es-419; 1 match wrapping AI Mode nav tab)" },
+      { "value": "button.plR5qb", "fragile": "google-dom, last verified 2026-11-21: confirmed on live Google (?hl=en, ?hl=es, ?hl=es-419; 1 match on homepage and SERP search bar)" },
+      { "value": "button[jsname=\"B6rgad\"]", "fragile": "google-dom, last verified 2026-11-21: confirmed on live Google (?hl=en, ?hl=es, ?hl=es-419; 1 match on homepage and SERP search bar)" }
+    ]
+  },
+  "auxiliaryAi": {
+    "directSelectors": [
+      { "value": "a[href*=\"labs.google.com\"]", "fragile": "google-dom, last verified 2026-11-21: Search Labs links, kept from prior DOM capture" },
+      { "value": "[data-base-lens-url]", "fragile": "google-dom, last verified 2026-11-21: legacy Lens attribute, 0 live matches, kept as fallback" },
+      { "value": "[data-xid=\"aim-mars-input-plate\"]", "fragile": "google-dom, last verified 2026-11-21: embedded follow-up input plate inside #eKIzJc on live Google (EN/ES/ES-419)" }
+    ],
+    "localizedDirectSelectors": {
+      "en": [
+        { "value": "[aria-label*=\"Search Labs\" i]", "fragile": "google-dom, last verified 2026-11-21: Search Labs did not render in test account; retained from prior DOM capture" },
+        { "value": "[aria-label*=\"Search by image\" i]", "fragile": "google-dom, last verified 2026-11-21: observed verbatim on live Google (?hl=en) Lens button" },
+        { "value": "[aria-label*=\"Ask a follow up\" i]", "fragile": "google-dom, last verified 2026-11-21: legacy follow-up wording (0 matches on hl=en; replaced by \"Ask anything\")" },
+        { "value": "[placeholder*=\"Ask a follow up\" i]", "fragile": "google-dom, last verified 2026-11-21: legacy follow-up wording (0 matches on hl=en; replaced by \"Ask anything\")" },
+        { "value": "[aria-label*=\"Ask anything\" i]:not([name=\"q\"])", "fragile": "google-dom, last verified 2026-11-21: observed verbatim on live Google (?hl=en) follow-up textarea; :not([name=\"q\"]) protects search input" },
+        { "value": "[placeholder*=\"Ask anything\" i]:not([name=\"q\"])", "fragile": "google-dom, last verified 2026-11-21: observed verbatim on live Google (?hl=en) follow-up textarea; :not([name=\"q\"]) protects search input" }
+      ],
+      "es": [
+        { "value": "[aria-label*=\"Búsqueda por imagen\" i]", "fragile": "google-dom, last verified 2026-11-21: observed verbatim on live Google (?hl=es and ?hl=es-419) Lens button" },
+        { "value": "[aria-label*=\"Haz una pregunta\" i]:not([name=\"q\"])", "fragile": "google-dom, last verified 2026-11-21: observed verbatim on live Google (?hl=es and ?hl=es-419) follow-up textarea; :not([name=\"q\"]) protects search input" },
+        { "value": "[placeholder*=\"Haz una pregunta\" i]:not([name=\"q\"])", "fragile": "google-dom, last verified 2026-11-21: observed verbatim on live Google (?hl=es and ?hl=es-419) follow-up textarea; :not([name=\"q\"]) protects search input" }
+      ]
+    },
+    "aiAttributionMarkers": {
+      "en": [
+        { "value": "ai overview", "fragile": "google-dom, last verified 2026-11-21: AI badge text on People Also Ask headers" },
+        { "value": "generative ai", "fragile": "google-dom, last verified NONE, see tests L-01/L-07: did not render on test PAA headers, kept as fallback" },
+        { "value": "ai-generated", "fragile": "google-dom, last verified NONE, see tests L-01/L-07: did not render on test PAA headers, kept as fallback" }
+      ],
+      "es": [
+        { "value": "visión general creada por ia", "fragile": "google-dom, last verified 2026-11-21: only Spanish AI badge/heading observed verbatim on live Google" }
+      ]
+    },
+    "tier2": [
+      { "value": "div[jsname=\"R5mgy\"]", "fragile": "google-dom, last verified 2026-11-21: confirmed on live Google (?hl=en, ?hl=es, ?hl=es-419; 1 match for Google Lens button)" }
+    ]
+  }
+}

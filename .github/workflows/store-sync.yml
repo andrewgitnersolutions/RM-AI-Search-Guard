@@ -1,0 +1,145 @@
+# Store sync (D9): every 6 hours, compare the latest GitHub release with the Chrome Web Store.
+# Sets the raisemark/store-live status on the release commit once Google publishes it (the
+# scheduled browser check waits for that), reports a rejection or takedown once, and submits a
+# release that was queued behind an earlier review. Submitting obeys CWS_PUBLISH_ENABLED.
+name: store-sync
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: store-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - id: rel
+        name: Latest release, its commit and its store-live status
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          busy=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml --json status --jq '[.[] | select(.status != "completed")] | length')
+          if [ "$busy" -gt 0 ]; then echo "A release run is in progress; syncing next time."; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          tag=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')
+          if [ -z "$tag" ]; then echo "No release yet."; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+          live=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/status" --jq '[.statuses[] | select(.context == "raisemark/store-live")][0].state // ""')
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/notes.md"
+          prs=$(grep -oE '\(#[0-9]+\)$' "$RUNNER_TEMP/notes.md" | tr -d '(#)' | sort -un | tr '\n' ' ' | sed 's/ $//' || true)
+          { echo "tag=$tag"; echo "version=${tag#v}"; echo "sha=$sha"; echo "live=$live"; echo "prs=$prs"; } >> "$GITHUB_OUTPUT"
+      - id: gauth
+        if: steps.rel.outputs.skip != 'true'
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_PUBLISHER_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/chromewebstore
+          access_token_lifetime: 900s
+          create_credentials_file: false
+      - id: decide
+        if: steps.rel.outputs.skip != 'true'
+        env:
+          CWS_ACCESS_TOKEN: ${{ steps.gauth.outputs.access_token }}
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_ITEM_ID: ${{ vars.CWS_ITEM_ID }}
+          TAG: ${{ steps.rel.outputs.tag }}
+          LIVE: ${{ steps.rel.outputs.live }}
+        run: |
+          set -euo pipefail
+          node scripts/release/cws.mjs status --out "$RUNNER_TEMP/status.json" > /dev/null
+          decision=$(node scripts/release/store-sync.mjs "$RUNNER_TEMP/status.json" "$TAG" "$LIVE")
+          echo "$decision"
+          { echo "### Store sync: $TAG"; echo; echo "$decision"; echo; echo '```json'; cat "$RUNNER_TEMP/status.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "action=$(jq -r .action <<<"$decision")" >> "$GITHUB_OUTPUT"
+          echo "reason=$(jq -r .reason <<<"$decision")" >> "$GITHUB_OUTPUT"
+      - name: Mark the release live and tell the owner
+        if: steps.decide.outputs.action == 'mark-live'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SHA: ${{ steps.rel.outputs.sha }}
+          VERSION: ${{ steps.rel.outputs.version }}
+          PRS: ${{ steps.rel.outputs.prs }}
+          NOTIFY_USER: ${{ vars.NOTIFY_USER }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=success -f context=raisemark/store-live \
+            -f description="v$VERSION is live in the Chrome Web Store" > /dev/null
+          msg="@$NOTIFY_USER v$VERSION is live in the Chrome Web Store. The scheduled browser check will verify it at its next run (9am or 5pm)."
+          for pr in $PRS; do gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -f "body=$msg" > /dev/null; done
+      - name: Report a rejection or takedown once
+        if: steps.decide.outputs.action == 'mark-rejected' || steps.decide.outputs.action == 'taken-down'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SHA: ${{ steps.rel.outputs.sha }}
+          VERSION: ${{ steps.rel.outputs.version }}
+          ACTION: ${{ steps.decide.outputs.action }}
+          REASON: ${{ steps.decide.outputs.reason }}
+          NOTIFY_USER: ${{ vars.NOTIFY_USER }}
+        run: |
+          set -euo pipefail
+          title="Chrome Web Store: v$VERSION $([ "$ACTION" = taken-down ] && echo 'item taken down' || echo 'rejected')"
+          if [ "$ACTION" = "mark-rejected" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=failure -f context=raisemark/store-live -f description="v$VERSION was rejected" > /dev/null
+          fi
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq length)
+          if [ "$open" -eq 0 ]; then
+            gh issue create --repo "$GITHUB_REPOSITORY" --label needs-human --title "$title" \
+              --body "@$NOTIFY_USER $REASON. Check the email from the Chrome Web Store and the developer dashboard. Nothing else will be submitted until a newer release."
+          fi
+      - name: Download the queued release zip and verify its checksum
+        if: steps.decide.outputs.action == 'submit'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          TAG: ${{ steps.rel.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release" --pattern 'raisemark-*.zip' --pattern 'raisemark-*.zip.sha256'
+          cd "$RUNNER_TEMP/release" && sha256sum -c ./*.sha256
+      - id: submit
+        name: Submit the queued release (dry run unless CWS_PUBLISH_ENABLED is "true")
+        if: steps.decide.outputs.action == 'submit'
+        env:
+          CWS_ACCESS_TOKEN: ${{ steps.gauth.outputs.access_token }}
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_ITEM_ID: ${{ vars.CWS_ITEM_ID }}
+          CWS_PUBLISH_ENABLED: ${{ vars.CWS_PUBLISH_ENABLED }}
+          VERSION: ${{ steps.rel.outputs.version }}
+        run: |
+          set -euo pipefail
+          node scripts/release/cws.mjs publish --zip "$RUNNER_TEMP/release/raisemark-v$VERSION.zip" --version "$VERSION" --out "$RUNNER_TEMP/cws.json"
+          { echo '```json'; cat "$RUNNER_TEMP/cws.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "sent=$(jq -r '.sent' "$RUNNER_TEMP/cws.json")" >> "$GITHUB_OUTPUT"
+      - name: Tell the owner the queued release was submitted
+        if: steps.submit.outputs.sent == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          VERSION: ${{ steps.rel.outputs.version }}
+          PRS: ${{ steps.rel.outputs.prs }}
+          NOTIFY_USER: ${{ vars.NOTIFY_USER }}
+        run: |
+          set -euo pipefail
+          msg="@$NOTIFY_USER store-sync submitted the queued v$VERSION to Chrome Web Store review."
+          for pr in $PRS; do gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -f "body=$msg" > /dev/null; done

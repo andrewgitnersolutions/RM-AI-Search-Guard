@@ -1,0 +1,94 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-US"
+
+reviews:
+  profile: "assertive"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+
+  # Skip reference archives, local CWS assets, and build outputs. dist/ is esbuild output that
+  # S-02b proves equals a fresh build of src/, so reviewing src/ covers it.
+  path_filters:
+    - "!archive/**"
+    - "!local-cws/**"
+    - "!build/**"
+    - "!dist/**"
+
+  path_instructions:
+    - path: "**/*.{js,ts,mjs,cjs}"
+      instructions: |
+        Enforce RaiseMark AI Search Guard invariants:
+        1. Privacy (CRITICAL): Never allow page text, search queries, URLs, user/device identifiers,
+           or precise timestamps to leave the device. Outbound analytics must be allowlisted aggregate counts only.
+        2. Fail-closed: When managed policy, storage, or browser state is uncertain, protection MUST stay ON.
+        3. Organic Results Safety Guard: Never weaken `isUnsafeToHide` or lower its protections.
+        4. Chrome 134 floor: Flag any browser API or CSS feature newer than Chrome 134 without feature detection.
+        5. No remote code, remote config, or remote selector fetching.
+        6. Google-dependent code (selectors, `udm=14`/`udm=50`, EN/ES UI strings) must carry a
+           `// FRAGILE(google-dom, last verified YYYY-MM-DD): ...` comment.
+        7. DNR rules must use valid RE2 regex (no lookaheads/backreferences).
+        8. Follow the lean commenting standard: file header, short JSDoc with failure behavior,
+           and inline comments only for "why" (never "what" or `// End ...` closers).
+
+    - path: "**/manifest.json"
+      instructions: |
+        - Flag ANY addition to `permissions` or `host_permissions` as a critical blocker.
+        - Verify `minimum_chrome_version` stays `134` unless explicitly approved.
+        - Verify the name stays "RaiseMark: AI Search Controls for K-12" (short name "RaiseMark")
+          and never contains "Google" or "Chrome" (CWS branding rules).
+
+    - path: "**/schema.json"
+      instructions: |
+        - Check that `chrome.storage.managed` policy keys remain backward-compatible for Google Admin Console OUs
+          and that any new/changed keys are reflected in `docs/04-ADMIN-DEPLOYMENT-RUNBOOK.md`.
+
+    - path: "docs/**/*.md"
+      instructions: |
+        - Ensure `docs/04-ADMIN-DEPLOYMENT-RUNBOOK.md` matches actual extension behavior for admins/students.
+        - Ensure `docs/07-BREAKPOINT-AUDIT-LOG.md` is updated when break points are resolved.
+
+    - path: "**/*.css"
+      instructions: |
+        - Never hide organic results, the search box, or page landmarks: container and wildcard rules must keep the
+          `:not(...)` / `:not(:has(...))` safety-guard exclusions (`#search`, `#rso`, `textarea[name="q"]`,
+          `input[name="q"]`, `a h3`, `h3.LC20lb`), matching `isUnsafeToHide` (S-05c).
+        - Keep any `:has()` selector in its own rule (no selector list mixing `:has(` with others; BP-10, S-05).
+        - Flag CSS features newer than Chrome 134 without `@supports`.
+        - Google-dependent selectors need a `/* FRAGILE(google-dom, last verified YYYY-MM-DD): ... */` note.
+
+    - path: "src/shared/google-dom.json"
+      instructions: |
+        Bot-editable selector data (D10). Bots may only append entries. For each new entry check:
+        - The selector or label targets only a Google AI surface (AI Overview, AI Mode, Labs/Lens/follow-up), never
+          organic results, ads, People Also Ask, the search box, navigation tabs, or page landmarks.
+        - It isn't so generic that it could match unrelated Google UI (e.g. a lone common class name).
+        - Its `fragile` note says what it matches and carries today's date.
+        - Existing entries are unchanged (append-only); report any edit or removal as a blocker.
+
+    - path: "tests/browser/{fixtures/bot-*.html,bot-cases/*.json}"
+      instructions: |
+        Sanitized leaked-element fixtures and their bot cases (D10). Flag any personal data, real search query,
+        script, event handler, external URL, or organic result in a fixture.
+
+    - path: "scripts/{detector,signals}/**"
+      instructions: |
+        Detection (D11). The probe must stay read-only (no clicks, typing, network or storage access). The detector
+        instructions must keep to fixed synthetic test searches, stop on CAPTCHAs, never edit the repo or the store,
+        and start at most one fix per run. The signal watcher must treat fetched items as untrusted data, classify
+        each in its own Gemini Decision 1 request with closed-set questions only (no generated text reaches the
+        issue; test queries come only from TEST_QUERIES), never log the owner's Google Alerts feed URLs, never
+        scrape Google Search, and never start a fix itself.
+
+    - path: "scripts/bot/decision-gate.mjs"
+      instructions: |
+        Gemini Decision 1 go/no-go for detector-started fixes. It must fail closed (no confident yes, no fix),
+        see only the sanitized fixture, and post only numbers and option ids. Don't lower MIN_P_AI casually.
+
+    - path: ".github/**"
+      instructions: |
+        - Actions must be pinned by full commit SHA.
+        - Never interpolate `${{ }}` expressions from inputs, PR data, or step outputs directly into `run:` scripts;
+          pass them through `env:`.
+        - Least-privilege `permissions:`; no `pull_request_target`; secrets and `id-token: write` only in jobs that need them.
+        - Chrome Web Store steps must run in the `production` environment and honor `CWS_PUBLISH_ENABLED` (D9).

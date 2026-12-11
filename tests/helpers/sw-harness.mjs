@@ -9,7 +9,13 @@
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+
+/** Version reported by the stub's getManifest(): the source manifest's, so version bumps need no test edits. */
+const MANIFEST_VERSION = JSON.parse(
+  readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "manifest.json"), "utf8")
+).version;
 
 export const FIXED_NOW = Date.parse("2026-11-20T15:00:00.000Z");
 
@@ -82,7 +88,7 @@ export function loadServiceWorker(target, opts = {}) {
   const chrome = {
     runtime: {
       id: "testextensionid",
-      getManifest: () => ({ version: opts.version ?? "1.0.1" }),
+      getManifest: () => ({ version: opts.version ?? MANIFEST_VERSION }),
       onInstalled: events.onInstalled,
       onStartup: events.onStartup,
       onMessage: events.onMessage,
