@@ -36,7 +36,7 @@ Work only with the tools named here: Bash (`gh`, `git`, `jq`), Claude in Chrome,
    - If any of these fails, write the failure to the run log and stop. Don't open an issue for a run you could not start.
 2. **Signals.**
    - Read the body of the open issue titled `Detector signals` (label `signal`): `gh issue list --repo andrewgitnersolutions/RM-AI-Search-Guard --label signal --state open --json title,body`.
-   - Take up to 3 `Test query` values from rows added in the last 3 days.
+   - Take up to 3 distinct `Test query` values from rows added in the last 3 days. Each one is followed by its language in parentheses, `(en)` or `(es)`. The watcher only ever picks them from a fixed list.
    - Use a query only if it is 3–80 characters of letters, digits, spaces and `?¿'-`, and is a harmless everyday search.
    - Remember each one's `Surface` as a hint.
 3. **Installed version.**
@@ -77,6 +77,7 @@ Work only with the tools named here: Bash (`gh`, `git`, `jq`), Claude in Chrome,
      gh workflow run fix-agent.yml --repo andrewgitnersolutions/RM-AI-Search-Guard --ref main -f surface=<surface> -f lang=<en|es> -f source=detector -f reason="<one plain sentence: what leaked, on which test search>" -f snippet="$(cat <file>)"
      ```
    - The fix agent's draft PR emails the owner that work has started. Don't send any other message about it.
+   - Before trying a fix, the fix agent has Gemini Decision 1 check on its own that the element really is an AI feature. If it doesn't agree, the PR is parked for the owner. That is expected; don't start the same fix again.
 9. **Report problems.**
    - For each problem, first check `gh issue list --repo andrewgitnersolutions/RM-AI-Search-Guard --state open --label needs-human --search "Detector:"` for an open issue with the same title. If one exists, don't open another.
    - Otherwise open one: `gh issue create --repo andrewgitnersolutions/RM-AI-Search-Guard --label needs-human --title "Detector: <problem>" --body "@andrewgitnersolutions <what you saw, which test search and language, probe numbers>. Found by the scheduled detector; see docs/08."`

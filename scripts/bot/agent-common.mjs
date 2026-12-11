@@ -1,12 +1,14 @@
 /**
- * Shared pieces of the fix and response agents: the model call (Gemini on Vertex AI), the JSON
- * answer schema, applying additions to google-dom.json, running the local gates, and making
- * model text safe to post in a public PR.
- * Runs in: Node in GitHub Actions (fix-agent.yml, response-agent.yml) or locally with
- * --mock-response. Network: only the Vertex AI call, and only when no mock is given.
+ * Shared pieces of the agents: the writing-model call (Gemini on Vertex AI), the closed-set
+ * decision call (Gemini Decision 1), the JSON answer schema, applying additions to
+ * google-dom.json, running the local gates, and making model text safe to post in a public PR.
+ * Runs in: Node in GitHub Actions (fix-agent.yml, response-agent.yml, signal-watch.yml) or locally
+ * with mocks. Network: only the Vertex AI and Decisions API calls, and only when no mock is given.
  * Must never: let model output reach anything but google-dom.json entries and escaped PR text;
- * run model output as code; send student data (inputs are a sanitized fixture and repo data only).
- * Shared with: scripts/bot/fix-agent.mjs, scripts/bot/response-agent.mjs.
+ * run model output as code; send student data (inputs are a sanitized fixture, public news items
+ * and repo data only).
+ * Shared with: scripts/bot/fix-agent.mjs, scripts/bot/response-agent.mjs,
+ * scripts/bot/decision-gate.mjs, scripts/signals/watch.mjs.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -131,6 +133,39 @@ export async function callModel(req) {
     answer: JSON.parse(text),
     usage: { input: res.usageMetadata?.promptTokenCount ?? 0, output: (res.usageMetadata?.candidatesTokenCount ?? 0) + (res.usageMetadata?.thoughtsTokenCount ?? 0) },
   };
+}
+
+/**
+ * Ask Gemini Decision 1 closed-set questions (yes/no or pick-one) about one input, or return a
+ * canned answer for offline runs. The model writes no text: every answer is one of the options
+ * the caller defined, with a calibrated probability, so untrusted input can at worst tilt a choice.
+ * @param {{ input: string, questions: Record<string, object>, mock?: Record<string, object> }} req
+ * @returns {Promise<{ answers: Record<string, object>, tokens: number }>} Answers keyed like questions.
+ * Throws on a network/auth error or a missing answer (callers fail closed: no fix, no signal).
+ */
+export async function askDecisions(req) {
+  const check = (answers) => {
+    for (const [key, q] of Object.entries(req.questions)) {
+      if (answers?.[key]?.type !== q.type) throw new Error(`Decision 1 gave no ${q.type} answer for ${key}`);
+    }
+    return answers;
+  };
+  if (req.mock) return { answers: check(structuredClone(req.mock)), tokens: 0 };
+  // Not GEMINI_API_KEY: the SDK reads that one on its own, which would also switch the Vertex AI
+  // client in callModel to API-key mode in the fix-agent job, where both clients run.
+  const apiKey = process.env.DECISIONS_API_KEY;
+  if (!apiKey) throw new Error("DECISIONS_API_KEY is not set");
+  const { GoogleGenAI } = await import("@google/genai");
+  // Decision 1 is only on the Gemini Developer API (v1beta) for now, not Vertex AI, so it takes an
+  // API key instead of the keyless Workload Identity Federation token callModel uses.
+  const ai = new GoogleGenAI({ apiKey, apiVersion: "v1beta", httpOptions: { timeout: 60_000 } });
+  const res = await ai.decisions.create({
+    model: process.env.DECISION_MODEL || "gemini-decision-1",
+    input: req.input,
+    questions: req.questions,
+    api_version: "v1beta",
+  });
+  return { answers: check(res?.answers), tokens: res?.usage?.total_input_tokens ?? 0 };
 }
 
 /**

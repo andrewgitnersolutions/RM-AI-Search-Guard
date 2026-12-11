@@ -3,16 +3,20 @@
  * src/shared/google-dom.json so RaiseMark hides it, proven by a bot case (B-20).
  *   prepare: sanitize the pasted outerHTML into tests/browser/fixtures/bot-<id>.html and write
  *            tests/browser/bot-cases/<id>.json.
- *   fix:     ask the model for additions, apply them, run the gates; one retry with the failure
- *            fed back, then park. Writes a result JSON the workflow turns into commits and comments.
+ *   fix:     for a detector-started case, first let Gemini Decision 1 confirm the element is an AI
+ *            feature (decision-gate.mjs; no confident yes, no fix). Then ask the writing model for
+ *            additions, apply them, run the gates; one retry with the failure fed back, then park.
+ *            Writes a result JSON the workflow turns into commits and comments.
  * Runs in: Node in GitHub Actions (fix-agent.yml) on a bot/* branch, or locally with --mock-response.
  * Must never: write anything but google-dom.json and the case's fixture/case files; push, merge or
  * publish (the workflow does git; the release workflow publishes); fail open (any error parks).
- * Shared with: scripts/bot/agent-common.mjs, scripts/bot/sanitize-snippet.mjs.
+ * Shared with: scripts/bot/agent-common.mjs, scripts/bot/sanitize-snippet.mjs,
+ * scripts/bot/decision-gate.mjs.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { runGate } from "./decision-gate.mjs";
 import { sanitizeSnippet } from "./sanitize-snippet.mjs";
 import { readGoogleDom } from "./validate-google-dom.mjs";
 import {
@@ -73,7 +77,7 @@ function buildPrompt(c, data, feedback) {
 
 /**
  * Run the fix loop for one case.
- * @param {{ id: string, "mock-response"?: string }} f - Flags.
+ * @param {{ id: string, source?: string, "mock-response"?: string, "mock-decision"?: string }} f - Flags.
  * @returns {Promise<object>} Result: status fixed | already-fixed | parked, plus details.
  */
 async function fix(f) {
@@ -99,6 +103,18 @@ async function fix(f) {
     result.failures.push(before.output);
     result.rationale = "The sanitized fixture shows nothing on the mock page, so there is nothing to hide. Paste the outerHTML of the visible AI element.";
     return result;
+  }
+
+  // The detector decided this on its own, so an independent closed-set check must agree before a
+  // writing-model call. Owner-started runs skip it: the owner already looked at the element.
+  if (f.source === "detector") {
+    const gate = await runGate({ html: c.html, surface: c.surface, mock: f["mock-decision"] ? JSON.parse(readFileSync(f["mock-decision"], "utf8")) : undefined });
+    result.gate = { go: gate.go, pAi: gate.pAi, readAs: gate.readAs, why: gate.why };
+    if (!gate.go) {
+      result.rationale = gate.why;
+      result.failures.push(`decision gate: ${gate.why}`);
+      return result;
+    }
   }
 
   let feedback = null;
@@ -147,7 +163,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try {
     const out = cmd === "prepare" ? await prepare(f) : cmd === "fix" ? await fix(f) : null;
     if (!out) {
-      console.error("usage: fix-agent.mjs prepare --raw <file> --surface <s> --lang <l> --id <id> | fix --id <id> [--mock-response <file>] [--out <file>]");
+      console.error("usage: fix-agent.mjs prepare --raw <file> --surface <s> --lang <l> --id <id> | fix --id <id> [--source owner|detector] [--mock-response <file>] [--mock-decision <file>] [--out <file>]");
       process.exit(2);
     }
     const text = `${JSON.stringify(out, null, 2)}\n`;

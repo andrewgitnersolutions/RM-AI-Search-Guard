@@ -28,21 +28,27 @@ There is no human approval step. You get an email when an agent starts work and 
    - **Inputs:** the leaked element's `outerHTML` (DevTools → right-click the element → *Copy* → *Copy outerHTML*), the surface (`overview`, `aimode` or `aux`) and the Google UI language (`en` or `es`).
    - **Limits:** only the owner's GitHub account (`NOTIFY_USER`) can start it; the detector uses that account's `gh` login on the Mac. Only one unparked bot PR can be open at a time, and there are at most 3 runs a day.
 2. **Sanitize and open a draft PR.** `scripts/bot/sanitize-snippet.mjs` strips the snippet in a JavaScript-off, offline Chromium. It drops scripts, styles, images, organic results, search inputs, links outside Google, and any text that isn't a short heading, tab or button label. The result is committed as `tests/browser/fixtures/bot-<id>.html` plus `tests/browser/bot-cases/<id>.json`, and a **draft PR to `staging`** opens with an `@mention`. That mention is your "agent started" email, with the PR link.
-3. **Propose selectors.** `scripts/bot/fix-agent.mjs` asks **Gemini 4 Hydrogen on Vertex AI** (`gemini-4-hydrogen`, JSON-schema output) for at most 5 additions to `src/shared/google-dom.json`. The script validates them, writes the file, and runs the build plus every static, unit and bot browser test. If they fail, it feeds the failure back once. It then marks the PR ready, or parks it (`parked-upstream-change` + `needs-human`) when the leak can't be fixed by data alone.
-4. **Review.** `ci-gate` runs on the PR and CodeRabbit reviews it. If CodeRabbit posts actionable comments, the **bot-router** starts the **response-agent**. That agent revises the additions or escalates, for at most 3 cycles, and never resolves or dismisses review threads.
-5. **Merge.** The **bot-router** (on CI completion, on CodeRabbit reviews, and every 20 minutes) squash-merges into `staging` only when `ci-gate` is green **and** CodeRabbit is clean on the PR's current commit. It never uses GitHub auto-merge. It flags the PR `needs-human` and emails you if CI fails, the PR stays a draft over 2 hours, CodeRabbit is silent for 6 hours, or the 3 cycles run out. PRs labeled `pipeline-test` never merge; the router only says it *would* merge.
-6. **Release.** Any `src/` change on `staging` starts **release**:
+3. **Confirm (detector starts only).** Before any writing-model call, **Gemini Decision 1** (`gemini-decision-1`, `scripts/bot/decision-gate.mjs`) judges the sanitized fixture on its own:
+   - It answers two closed questions: is this a Google AI feature (yes/no), and which kind is it.
+   - The fix goes ahead only if the calibrated P(yes) is at least 0.7. Otherwise the PR is parked and you get an email with the number.
+   - A failed call also parks it (fail closed).
+   - The detector's free-text note never reaches it.
+   - Fixes you start yourself skip this step.
+4. **Propose selectors.** `scripts/bot/fix-agent.mjs` asks **Gemini 4 Hydrogen on Vertex AI** (`gemini-4-hydrogen`, JSON-schema output) for at most 5 additions to `src/shared/google-dom.json`. The script validates them, writes the file, and runs the build plus every static, unit and bot browser test. If they fail, it feeds the failure back once. It then marks the PR ready, or parks it (`parked-upstream-change` + `needs-human`) when the leak can't be fixed by data alone.
+5. **Review.** `ci-gate` runs on the PR and CodeRabbit reviews it. If CodeRabbit posts actionable comments, the **bot-router** starts the **response-agent**. That agent revises the additions or escalates, for at most 3 cycles, and never resolves or dismisses review threads.
+6. **Merge.** The **bot-router** (on CI completion, on CodeRabbit reviews, and every 20 minutes) squash-merges into `staging` only when `ci-gate` is green **and** CodeRabbit is clean on the PR's current commit. It never uses GitHub auto-merge. It flags the PR `needs-human` and emails you if CI fails, the PR stays a draft over 2 hours, CodeRabbit is silent for 6 hours, or the 3 cycles run out. PRs labeled `pipeline-test` never merge; the router only says it *would* merge.
+7. **Release.** Any `src/` change on `staging` starts **release**:
    - it merges `main` into `staging` and bumps the patch version above the latest release tag;
    - it builds and runs every test, promotes `dist/` and re-runs the tests (S-02b proves `dist/` came from `src/`);
    - it commits `release: vX.Y.Z` and zips `dist/` **once**, recording a SHA-256;
    - one atomic push updates `staging`, fast-forwards `main` and adds the tag;
    - it creates the GitHub Release with the zip and checksum.
-7. **Publish.** In the `production` environment, the same zip, checked against its SHA-256, goes to the **Chrome Web Store API v2** (`fetchStatus` → `upload` → `publish`, `DEFAULT_PUBLISH`). It never publishes a version at or below the live one. It never cancels a review: if an older version is in review, the new one waits. Each PR the release shipped gets an `@mention` comment with the result.
-8. **Store sync.** Every 6 hours **store-sync** compares the latest release with the store:
+8. **Publish.** In the `production` environment, the same zip, checked against its SHA-256, goes to the **Chrome Web Store API v2** (`fetchStatus` → `upload` → `publish`, `DEFAULT_PUBLISH`). It never publishes a version at or below the live one. It never cancels a review: if an older version is in review, the new one waits. Each PR the release shipped gets an `@mention` comment with the result.
+9. **Store sync.** Every 6 hours **store-sync** compares the latest release with the store:
    - when Google publishes it, store-sync sets the `raisemark/store-live` commit status and emails you;
    - it submits a release that was waiting behind an earlier review;
    - it opens one `needs-human` issue on a rejection or takedown.
-9. **Browser check.** A Claude desktop scheduled task on the owner's Mac (`raisemark-live-check`, 9am and 5pm) runs only when the latest release is store-live but not yet checked.
+10. **Browser check.** A Claude desktop scheduled task on the owner's Mac (`raisemark-live-check`, 9am and 5pm) runs only when the latest release is store-live but not yet checked.
    - It confirms Chrome has updated to that version, then runs the English and Spanish live-Google checks (the L-tests) in the owner's Chrome, on synthetic queries.
    - It posts the `raisemark/live-check` status plus a PR comment.
    - On a CAPTCHA or "unusual traffic" page it records **INCONCLUSIVE** and never tries to get past it.
@@ -57,7 +63,10 @@ Nothing in GitHub Actions looks at Google Search itself. Cloud servers get "unus
   - **Tavily news search** (optional): set the secret `TAVILY_API_KEY`. The free tier gives 1,000 credits a month; this uses about 240.
   - **Other blockers:** commits to other open-source AI Overview blockers.
 
-  Gemini triages new items as `search-ui`, `chrome` or `none`. Google-side signals go into the **Detector signals** issue: it's edited in place, so updates send no email, and each signal suggests a test search. A likely Chrome-side change opens a `needs-human` issue that emails you. Signals never start a fix.
+  **Gemini Decision 1** classifies each new item in its own request, as `search_ui`, `chrome` or `none`, with a calibrated confidence. It writes no text. It only picks among options defined in `scripts/signals/watch.mjs`, so a planted article can at worst be misclassified; it can't put its own words into the issue or into the detector's searches.
+  - **Google-side signals** (confidence 0.6 or higher) go into the **Detector signals** issue. It's edited in place, so updates send no email. Each signal carries a test search Decision 1 picked from a fixed list of six English and Spanish queries.
+  - **A Chrome-side change** at confidence 0.85 or higher opens a `needs-human` issue that emails you.
+  - Signals never start a fix.
 - **The detector** is a Claude desktop scheduled task on the owner's Mac (`raisemark-live-check`, 9am and 5pm, Sonnet 5.5). Its instructions are reviewed in [`scripts/detector/DETECTOR.md`](../scripts/detector/DETECTOR.md). In the owner's Chrome, with RaiseMark from the store, it does this each run:
   - runs two English and two Spanish test searches, plus up to three signal searches;
   - takes a screenshot of each and runs the read-only probe [`scripts/detector/probe.js`](../scripts/detector/probe.js) to list visible AI-labelled elements;
@@ -93,7 +102,7 @@ Bot-added selectors hide through the JavaScript sweep, not `static-guard.css`. A
 - **Capture snippets only from a synthetic query** (for example "how do volcanoes form"), **never from a student device or a real student search.** The detector only runs its fixed test searches and signal searches that pass a strict character check. The sanitized fixture is committed to this **public** repository, and Actions logs are public too.
 - The signal watcher reads only public web pages and, if you set them up, your own Google Alerts feeds (it never logs their URLs) and Tavily searches with fixed query text.
 - The model sees only the sanitized fixture, the current `google-dom.json` and the rules. It never sees a student, a device, a URL with a query, or any district data. The extension itself is unchanged: it still sends nothing anywhere (`PRIVACY.md`).
-- Model calls go from GitHub Actions to Vertex AI in the owner's Google Cloud project, through keyless Workload Identity Federation. No key is stored in GitHub.
+- Writing-model calls go from GitHub Actions to Vertex AI in the owner's Google Cloud project, through keyless Workload Identity Federation. **Gemini Decision 1 is only on the Gemini Developer API for now** (Google lists Google Cloud support as "coming soon"), so its calls use an API key from the same project, stored as the secret `GEMINI_DECISIONS_API_KEY`. It sees only public news items and the sanitized fixture. With a paid-tier key (billing on), Google doesn't use the inputs to improve its products.
 
 ## 5. The emails you get
 
@@ -136,6 +145,7 @@ Every email is a GitHub notification for an `@mention` of `NOTIFY_USER`. Keep *P
   - **Read:** Actions, Checks.
   - The App's client ID goes in the variable `BOT_APP_CLIENT_ID` and its private key in the secret `BOT_APP_PRIVATE_KEY`.
 - **Variables** (not secrets): `NOTIFY_USER`, `CWS_PUBLISH_ENABLED`, `CWS_ITEM_ID`, `CWS_PUBLISHER_ID`, `GEMINI_MODEL` (`gemini-4-hydrogen`), `VERTEX_LOCATION` (`global`), `GCP_PROJECT_ID`, `GCP_WIF_PROVIDER`, `GCP_SERVICE_ACCOUNT` (agents' Vertex account) and `GCP_PUBLISHER_SERVICE_ACCOUNT` (Chrome Web Store account).
+- **Secret `GEMINI_DECISIONS_API_KEY`:** a Gemini API key created in Google AI Studio for the owner's billing-enabled project. In the Cloud console, restrict it to the Generative Language API. Optional variable `DECISION_MODEL` (default `gemini-decision-1`).
 - **Optional signal sources:**
   - variable `GOOGLE_ALERTS_FEEDS` (space-separated Google Alerts RSS URLs; in Google Alerts set *Deliver to* → *RSS feed*);
   - secret `TAVILY_API_KEY` (free Tavily account).
@@ -163,15 +173,15 @@ Every email is a GitHub notification for an `@mention` of `NOTIFY_USER`. Keep *P
 - **Free:** GitHub Actions on a public repository, the GitHub App, rulesets, environments, releases and emails; CodeRabbit (open source); the Chrome Web Store API; Workload Identity Federation.
 - **Claude plan usage:** the twice-daily browser check.
 - **Free tiers:** Tavily (1,000 credits a month; the watcher uses about 240) and Google Alerts.
-- **Vertex AI tokens:** the only new bill, paid by the owner's Google Cloud project:
-  - fix attempts, about 1–2 fixes a month; each attempt logs its token counts in the PR comment;
-  - one small triage call per watcher run that finds new items.
+- **Gemini usage,** the only new bill, paid by the owner's Google Cloud project:
+  - **Gemini 4 Hydrogen on Vertex AI** for fix attempts, about 1–2 fixes a month. Each attempt logs its token counts in the PR comment.
+  - **Gemini Decision 1** for signal classification and the fix gate. It costs $0.10 per million input tokens, with no output tokens (Google's pricing page, December 2026). Each item is about 700 tokens, so even 60 items a run, 4 runs a day, stays under $1 a month; a typical month is a few cents.
 
   Check current Gemini pricing in the Google Cloud console.
 
 ## 9. Tests
 
-See `docs/07` §8 for test IDs: S-08, S-09, U-26–U-33, B-19–B-22c. Run them with `npm test` and `npm run test:browser` like every other test.
+See `docs/07` §8 for test IDs: S-08, S-09, U-26–U-34, B-19–B-22c. Run them with `npm test` and `npm run test:browser` like every other test.
 
 **Not covered until the owner finishes setup:**
 - a real store upload;

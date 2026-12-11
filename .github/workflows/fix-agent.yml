@@ -1,7 +1,9 @@
-# Fix agent (D10): the owner pastes a leaked Google AI element; the agent opens a draft PR to
-# staging (its @mention is the "agent started" email), asks Gemini on Vertex AI for
-# google-dom.json additions, runs the gates and marks the PR ready, or parks it for the owner.
-# Only the owner can start it, only from main. The model's output is data, never code.
+# Fix agent (D10, D11): the owner, or the detector on the owner's Mac, sends a leaked Google AI
+# element; the agent opens a draft PR to staging (its @mention is the "agent started" email). For a
+# detector start, Gemini Decision 1 must first agree the element is an AI feature. Then Gemini on
+# Vertex AI proposes google-dom.json additions; the agent runs the gates and marks the PR ready, or
+# parks it for the owner. Only the owner's account can start it, only from main. The model's
+# output is data, never code.
 name: fix-agent
 on:
   workflow_dispatch:
@@ -50,6 +52,7 @@ jobs:
     env:
       SURFACE: ${{ inputs.surface }}
       LANG_IN: ${{ inputs.lang }}
+      SOURCE: ${{ inputs.source }}
     steps:
       - id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -109,7 +112,6 @@ jobs:
           ID: ${{ steps.prep.outputs.id }}
           NOTIFY_USER: ${{ vars.NOTIFY_USER }}
           PIPELINE_TEST: ${{ inputs.pipeline_test }}
-          SOURCE: ${{ inputs.source }}
           REASON: ${{ inputs.reason }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -137,13 +139,15 @@ jobs:
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
-      - name: Run the fix agent (Gemini on Vertex AI)
+      - name: Run the fix agent (Decision 1 gate for detector starts, then Gemini on Vertex AI)
         env:
           ID: ${{ steps.prep.outputs.id }}
           GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
           VERTEX_LOCATION: ${{ vars.VERTEX_LOCATION }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
-        run: node scripts/bot/fix-agent.mjs fix --id "$ID" --out "$RUNNER_TEMP/result.json"
+          DECISIONS_API_KEY: ${{ secrets.GEMINI_DECISIONS_API_KEY }}
+          DECISION_MODEL: ${{ vars.DECISION_MODEL }}
+        run: node scripts/bot/fix-agent.mjs fix --id "$ID" --source "$SOURCE" --out "$RUNNER_TEMP/result.json"
       - id: apply
         name: Commit the additions and update the PR
         env:

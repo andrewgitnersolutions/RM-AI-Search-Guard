@@ -323,7 +323,7 @@ test("U-32 PR report: fixed/parked/revised/escalated comments quote model text w
   assert.equal((parked.match(/```/g) ?? []).length, 2, "only the report's own fence");
 });
 
-test("U-33 signal watcher: parses RSS/Atom/Google Alerts feeds, keeps only new AI-related items, triage never alerts twice, and recorded text is defanged", async () => {
+test("U-33 signal watcher: parses RSS/Atom/Google Alerts feeds, keeps only new AI-related items, turns Decision 1 answers into signals with test queries only from the fixed list, never alerts twice, and defangs recorded text", async () => {
   const w = await import("../../scripts/signals/watch.mjs");
   const rss = `<rss><channel><title>Feed</title>
     <item><title><![CDATA[Google tests a new AI Mode button &amp; more]]></title><link>https://example.com/a</link><pubDate>Wed, 09 Dec 2026 10:00:00 GMT</pubDate><description>&lt;p&gt;The AI Mode button moved.&lt;/p&gt;</description></item>
@@ -348,33 +348,89 @@ test("U-33 signal watcher: parses RSS/Atom/Google Alerts feeds, keeps only new A
   ].map((i) => ({ ...i, id: w.itemId(i) }));
   const kept = w.selectItems(items, since);
   assert.deepEqual(kept.map((i) => i.url), ["https://github.com/z/c/1", "https://example.com/a"], "ranking news and old items dropped; blocker commits always kept");
+  assert.match(w.itemInput(kept[0]), /^Source: a commit to an open-source Google AI Overview blocker\nTitle: /);
 
   assert.deepEqual(w.alertFeeds("https://www.google.com/alerts/feeds/123456789/987654321 https://evil.example/feed"), [{ id: "google-alert-1", url: "https://www.google.com/alerts/feeds/123456789/987654321", kind: "news" }]);
-  assert.equal(w.cleanQuery("cómo se forman los volcanes?"), "cómo se forman los volcanes?");
-  assert.equal(w.cleanQuery("x; rm -rf / https://evil"), "");
   assert.ok(!/[@|<>]|https?:/.test(w.cell("hi @owner | <b> https://evil.example ok")));
+
+  // Every question is a closed set, and every test query is one the detector's character check accepts.
+  for (const q of Object.values(w.TRIAGE_QUESTIONS)) assert.equal(q.type, "choice");
+  assert.deepEqual(Object.keys(w.TRIAGE_QUESTIONS.test_query.criteria), Object.keys(w.TEST_QUERIES));
+  for (const t of Object.values(w.TEST_QUERIES)) assert.match(t.q, /^[\p{L}\p{N} ?¿'-]{3,80}$/u);
+
+  const choice = (choice, confidence) => ({ type: "choice", choice, confidence, probabilities: { [choice]: confidence } });
+  const answers = (kind, p, surface, test) => ({ kind: choice(kind, p), surface: choice(surface, 0.9), test_query: choice(test, 0.8) });
+  assert.equal(w.verdictFromAnswers(answers("none", 0.99, "other", "en_howto")), null);
+  assert.equal(w.verdictFromAnswers(answers("search_ui", 0.55, "aimode", "en_howto")), null, "below 0.6 is not a signal");
+  assert.equal(w.verdictFromAnswers(answers("made_up", 0.99, "aimode", "en_howto")), null);
+  assert.deepEqual(w.verdictFromAnswers(answers("search_ui", 0.7, "aimode", "es_howto")), { verdict: "search-ui", p: 0.7, confidence: "medium", surface: "aimode", query: "cómo hacer un avión de papel", lang: "es" });
+  assert.equal(w.verdictFromAnswers(answers("search_ui", 0.9, "made_up", "no_such_query")).query, "", "an unknown test-query id gives no query");
+  assert.equal(w.verdictFromAnswers(answers("search_ui", 0.9, "made_up", "en_howto")).surface, "other");
 
   const now = Date.parse("2026-12-10T00:00:00Z");
   const [gh, news] = kept;
-  const verdicts = [
-    { id: gh.id, verdict: "chrome", confidence: "high", surface: "other", query: "ignored", reason: "Chrome adds an AI button @owner https://x.example" },
-    { id: news.id, verdict: "search-ui", confidence: "medium", surface: "aimode", query: "why is the sky blue", reason: "AI Mode button moved" },
+  const decisions = [
+    { id: gh.id, answers: answers("chrome", 0.91, "other", "en_howto") },
+    { id: news.id, answers: answers("search_ui", 0.7, "aimode", "en_shopping") },
   ];
-  const r1 = w.applyTriage(w.parseState(""), kept, verdicts, now);
+  const r1 = w.applyTriage(w.parseState(""), kept, decisions, now);
   assert.equal(r1.added.length, 2);
   assert.equal(r1.chromeAlerts.length, 1);
   assert.equal(r1.added.find((s) => s.verdict === "chrome").query, "", "only search-ui signals carry a test query");
-  assert.ok(!/@|https?:/.test(r1.chromeAlerts[0].reason));
-  const r2 = w.applyTriage(r1.state, kept, verdicts, now);
+  assert.equal(r1.added.find((s) => s.verdict === "search-ui").query, "best laptop for students");
+  const r2 = w.applyTriage(r1.state, kept, decisions, now);
   assert.equal(r2.chromeAlerts.length, 0, "a Chrome alert is raised once");
-  const low = w.applyTriage(w.parseState(""), kept, verdicts.map((v) => ({ ...v, confidence: "low" })), now);
-  assert.equal(low.added.length, 0);
-  assert.deepEqual(new Set(low.state.seen), new Set(kept.map((i) => i.id)), "low-confidence items are still marked seen");
+  const medium = w.applyTriage(w.parseState(""), kept, [{ id: gh.id, answers: answers("chrome", 0.8, "other", "en_howto") }], now);
+  assert.equal(medium.chromeAlerts.length, 0, "only a high-confidence Chrome item alerts");
+  const failed = w.applyTriage(w.parseState(""), kept, [{ id: gh.id, error: "HTTP 500" }, { id: news.id, answers: answers("none", 0.9, "other", "en_howto") }], now);
+  assert.equal(failed.added.length, 0);
+  assert.deepEqual(failed.state.seen, [news.id], "an item whose call failed isn't marked seen, so it's retried");
 
   const body = w.renderBody(r1.state, now);
   assert.deepEqual(w.parseState(body), r1.state, "state round-trips through the issue body");
-  assert.match(body, /`why is the sky blue`/);
+  assert.match(body, /`best laptop for students` \(en\)/);
+  assert.match(body, /search-ui \(medium, P 0\.70\)/);
   assert.deepEqual(w.parseState("<!-- rm-signal-state:!!notbase64 -->"), { seen: [], signals: [], alerted: [] });
   const later = w.applyTriage(r1.state, [], [], now + 31 * 86_400_000);
   assert.equal(later.state.signals.length, 0, "signals expire after 30 days");
+});
+
+test("U-34 decision gate: a detector-started fix goes ahead only on a confident Decision 1 yes; a failed call or a missing answer is a no-go, and what it posts has no model text", async () => {
+  const g = await import("../../scripts/bot/decision-gate.mjs");
+  const { askDecisions } = await import("../../scripts/bot/agent-common.mjs");
+  const ans = (pAi, readAs) => ({ is_ai_feature: { type: "noul", noul: pAi, confidence: Math.max(pAi, 1 - pAi) }, surface: { type: "choice", choice: readAs, confidence: 0.9, probabilities: { [readAs]: 0.9 } } });
+  const yes = g.gateVerdict(ans(0.93, "overview"), "overview");
+  assert.equal(yes.go, true);
+  assert.match(yes.why, /agrees .*P = 0\.93/);
+  const mismatch = g.gateVerdict(ans(0.8, "aimode"), "overview");
+  assert.equal(mismatch.go, true);
+  assert.match(mismatch.why, /reads it as `aimode` rather than `overview`/);
+  assert.equal(g.gateVerdict(ans(0.69, "overview"), "overview").go, false, "below MIN_P_AI");
+  assert.equal(g.gateVerdict(ans(0.95, "none"), "overview").go, false, "read as not an AI feature");
+  assert.equal(g.gateVerdict({ is_ai_feature: { type: "noul", noul: "x" } }, "overview").go, false);
+  assert.equal(g.gateVerdict(ans(0.95, "made_up"), "overview").go, false);
+  assert.equal(g.MIN_P_AI, 0.7);
+  for (const q of Object.values(g.GATE_QUESTIONS)) assert.ok(["noul", "choice"].includes(q.type));
+
+  // Through runGate with mocks: a good mock passes, a mock missing an answer fails closed.
+  const ok = await g.runGate({ html: "<div>AI Overview</div>", surface: "overview", mock: ans(0.9, "overview") });
+  assert.equal(ok.go, true);
+  const missing = await g.runGate({ html: "<div></div>", surface: "overview", mock: { is_ai_feature: ans(0.9, "overview").is_ai_feature } });
+  assert.equal(missing.go, false);
+  assert.match(missing.why, /couldn't run \(Decision 1 gave no choice answer for surface\)/);
+  // No key and no mock: the call fails before any network use, and the gate says no.
+  const saved = process.env.DECISIONS_API_KEY;
+  delete process.env.DECISIONS_API_KEY;
+  try {
+    await assert.rejects(askDecisions({ input: "x", questions: g.GATE_QUESTIONS }), /DECISIONS_API_KEY is not set/);
+    const noKey = await g.runGate({ html: "<div></div>", surface: "aimode" });
+    assert.equal(noKey.go, false);
+    assert.ok(!/[`@<>[\]]/.test(noKey.why.replace(/couldn't/, "")), "the error text is reduced to plain characters");
+  } finally {
+    if (saved !== undefined) process.env.DECISIONS_API_KEY = saved;
+  }
+
+  const { render } = await import("../../scripts/bot/report.mjs");
+  const parked = render("fix", { status: "parked", attempts: 0, rationale: "", failures: [], gate: { go: false, pAi: 0.4, readAs: "none", why: g.gateVerdict(ans(0.4, "none"), "aux").why } });
+  assert.match(parked, /^the fix agent didn't try a fix; it needs you\.\n\nGemini Decision 1 isn't confident .*P = 0\.40/);
 });

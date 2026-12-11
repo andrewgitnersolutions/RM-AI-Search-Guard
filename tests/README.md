@@ -51,7 +51,8 @@ B-19 (every bot-editable selector is safe on the clean fixtures), B-20 (each
 `tests/browser/bot-cases/*.json` case: the leaked element hides on the locked
 `tests/browser/bot-template.html` page and every `rmt-*` element stays visible) and B-21/B-21b
 (snippet sanitizer). Bot fixtures are sanitized copies of leaked elements, not full pages.
-U-33 covers the signal watcher (`scripts/signals/watch.mjs`) and `tests/browser/detector.test.mjs`
+U-33 covers the signal watcher (`scripts/signals/watch.mjs`), U-34 the Gemini Decision 1 gate on
+detector-started fixes (`scripts/bot/decision-gate.mjs`), and `tests/browser/detector.test.mjs`
 covers B-22 (the detector's read-only probe, `scripts/detector/probe.js`).
 
 ## What the tests never do

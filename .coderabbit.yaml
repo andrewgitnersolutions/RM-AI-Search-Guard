@@ -75,8 +75,15 @@ reviews:
       instructions: |
         Detection (D11). The probe must stay read-only (no clicks, typing, network or storage access). The detector
         instructions must keep to fixed synthetic test searches, stop on CAPTCHAs, never edit the repo or the store,
-        and start at most one fix per run. The signal watcher must treat fetched items as untrusted data, never log
-        the owner's Google Alerts feed URLs, never scrape Google Search, and never start a fix itself.
+        and start at most one fix per run. The signal watcher must treat fetched items as untrusted data, classify
+        each in its own Gemini Decision 1 request with closed-set questions only (no generated text reaches the
+        issue; test queries come only from TEST_QUERIES), never log the owner's Google Alerts feed URLs, never
+        scrape Google Search, and never start a fix itself.
+
+    - path: "scripts/bot/decision-gate.mjs"
+      instructions: |
+        Gemini Decision 1 go/no-go for detector-started fixes. It must fail closed (no confident yes, no fix),
+        see only the sanitized fixture, and post only numbers and option ids. Don't lower MIN_P_AI casually.
 
     - path: ".github/**"
       instructions: |
