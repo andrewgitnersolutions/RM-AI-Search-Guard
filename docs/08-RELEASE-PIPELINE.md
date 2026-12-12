@@ -34,9 +34,9 @@ There is no human approval step. You get an email when an agent starts work and 
    - A failed call also parks it (fail closed).
    - The detector's free-text note never reaches it.
    - Fixes you start yourself skip this step.
-4. **Propose selectors.** `scripts/bot/fix-agent.mjs` asks **Gemini 4 Hydrogen on Vertex AI** (`gemini-4-hydrogen`, JSON-schema output) for at most 5 additions to `src/shared/google-dom.json`. The script validates them, writes the file, and runs the build plus every static, unit and bot browser test. If they fail, it feeds the failure back once. It then marks the PR ready, or parks it (`parked-upstream-change` + `needs-human`) when the leak can't be fixed by data alone.
-5. **Review.** `ci-gate` runs on the PR and CodeRabbit reviews it. If CodeRabbit posts actionable comments, the **bot-router** starts the **response-agent**. That agent revises the additions or escalates, for at most 3 cycles, and never resolves or dismisses review threads.
-6. **Merge.** The **bot-router** (on CI completion, on CodeRabbit reviews, and every 20 minutes) squash-merges into `staging` only when `ci-gate` is green **and** CodeRabbit is clean on the PR's current commit. It never uses GitHub auto-merge. It flags the PR `needs-human` and emails you if CI fails, the PR stays a draft over 2 hours, CodeRabbit is silent for 6 hours, or the 3 cycles run out. PRs labeled `pipeline-test` never merge; the router only says it *would* merge.
+4. **Propose selectors.** First, `scripts/bot/fix-agent.mjs` checks that the detector's probe sees the element as an AI feature (test B-22b). If it doesn't, no selector change could pass CI, so the case parks before any model call. Otherwise it asks **Gemini 4 Hydrogen on Vertex AI** (`gemini-4-hydrogen`, JSON-schema output) for at most 5 additions to `src/shared/google-dom.json`. The script validates them, writes the file, and runs the build plus every static and unit test, the bot browser tests and the detector probe tests (the browser tests `ci-gate` runs on bot cases). If they fail, it feeds the failure back once. It then marks the PR ready, or parks it (`parked-upstream-change` + `needs-human`) when the leak can't be fixed by data alone.
+5. **Check.** `ci-gate` runs on the PR. There is no CodeRabbit step for bot PRs: CodeRabbit won't review a PR opened by a bot account unless the bot has a CodeRabbit seat, and the owner's plan can't assign one. It refused both the bot's and the owner's `@coderabbitai review` (2026-12-12). The email you get when the agent opens the PR is your chance to stop it: add `needs-human` or close it.
+6. **Merge.** The **bot-router** (on CI completion and every 20 minutes) squash-merges into `staging` once `ci-gate` from GitHub Actions is green on the PR's current commit. It never uses GitHub auto-merge. It flags the PR `needs-human` and emails you if CI fails, CI hasn't finished within 6 hours, the PR stays a draft over 2 hours, or it stays parked over 3 days. PRs labeled `pipeline-test` never merge; the router only says it *would* merge.
 7. **Release.** Any `src/` change on `staging` starts **release**:
    - it merges `main` into `staging` and bumps the patch version above the latest release tag;
    - it builds and runs every test, promotes `dist/` and re-runs the tests (S-02b proves `dist/` came from `src/`);
@@ -59,8 +59,8 @@ Nothing in GitHub Actions looks at Google Search itself. Cloud servers get "unus
 
 - **The signal watcher** (`signal-watch.yml`, every 6 hours, free) reads public early warnings:
   - **News and blogs:** Search Engine Roundtable, the Google Search, Search Central and Chrome blogs, and 9to5Google's Search feed.
-  - **Your Google Alerts** (optional): RSS feeds whose URLs go in the variable `GOOGLE_ALERTS_FEEDS`.
-  - **Tavily news search** (optional): set the secret `TAVILY_API_KEY`. The free tier gives 1,000 credits a month; this uses about 240.
+  - **Your Google Alerts** (optional): RSS feeds whose URLs go in the secret `ALERTSRSSFEEDS`.
+  - **Tavily news search** (optional): set the secret `TAVILYAPI`. The free tier gives 1,000 credits a month; this uses about 240.
   - **Other blockers:** commits to other open-source AI Overview blockers.
 
   **Gemini Decision 1** classifies each new item in its own request, as `search_ui`, `chrome` or `none`, with a calibrated confidence. It writes no text. It only picks among options defined in `scripts/signals/watch.mjs`, so a planted article can at worst be misclassified; it can't put its own words into the issue or into the detector's searches.
@@ -82,7 +82,7 @@ Nothing in GitHub Actions looks at Google Search itself. Cloud servers get "unus
 
 ## 3. What a bot may change (D10)
 
-Only these, enforced by `scripts/bot/check-allowlist.mjs` in `ci-gate` and again before the response agent runs:
+Only these, enforced by `scripts/bot/check-allowlist.mjs` in `ci-gate`:
 
 - **Modify** `src/shared/google-dom.json`. Existing entries are frozen; bots append new ones only.
 - **Add** `tests/browser/fixtures/bot-*.html`: sanitized, ≤20 KB, no scripts, frames, handlers or `javascript:`.
@@ -114,7 +114,6 @@ Every email is a GitHub notification for an `@mention` of `NOTIFY_USER`. Keep *P
 | Detector finds something the bot can't fix | New `needs-human` issue | What it saw, on which test search |
 | Signal watcher sees a likely Chrome-side change | New `needs-human` issue | Source link and why it matters |
 | Agent finishes | PR comment | Entries added (or parked) and the model's reasoning, quoted |
-| Response agent revises or escalates | PR comment | New entries or why it stopped |
 | PR stuck or failed | PR comment + `needs-human` | Which rule fired |
 | Release submitted, dry run, queued or refused | Each shipped PR (or a closed issue if none) | Version and store result |
 | Store published it | Each shipped PR | "vX is live" |
@@ -131,7 +130,7 @@ Every email is a GitHub notification for an `@mention` of `NOTIFY_USER`. Keep *P
   - It first cancels a submission still in review (unless you untick `cancel_pending`).
   - It then restores `src/` and the bot fixtures and cases from that tag on `staging`. The release workflow ships them as the next, higher version, because the store never accepts a lower one.
 - **Human changes** still go through a PR to `main` with `dist/` promoted, as before. They ship with the next bot release, or right away from Actions → **release** → *Run workflow* with `dry_run` unticked.
-- **Rehearsal:** run **release** with `dry_run` ticked (the default). It builds, tests and zips, then only reads the store status. Or run **fix-agent** with `pipeline_test` ticked: the PR goes through review but never merges.
+- **Rehearsal:** run **release** with `dry_run` ticked (the default). It builds, tests and zips, then only reads the store status. Or run **fix-agent** with `pipeline_test` ticked: the PR goes through CI and the router but never merges.
 
 ## 7. Setup reference
 
@@ -144,28 +143,30 @@ Every email is a GitHub notification for an `@mention` of `NOTIFY_USER`. Keep *P
   - **Read and write:** Contents, Pull requests, Issues, Commit statuses, and Workflows. The release merges `main`'s workflow edits into `staging`, and GitHub refuses that push from an App without Workflows.
   - **Read:** Actions, Checks.
   - The App's client ID goes in the variable `BOT_APP_CLIENT_ID` and its private key in the secret `BOT_APP_PRIVATE_KEY`.
+- **CodeRabbit** (free for open source) is optional and only reviews your own PRs: tick **Trigger review** in its comment (repositories under 10 stars get no automatic reviews). It isn't part of the bot pipeline, because it skips PRs opened by a bot account without a seat. Leave **Autofix** off; it's a paid add-on.
 - **Variables** (not secrets): `NOTIFY_USER`, `CWS_PUBLISH_ENABLED`, `CWS_ITEM_ID`, `CWS_PUBLISHER_ID`, `GEMINI_MODEL` (`gemini-4-hydrogen`), `VERTEX_LOCATION` (`global`), `GCP_PROJECT_ID`, `GCP_WIF_PROVIDER`, `GCP_SERVICE_ACCOUNT` (agents' Vertex account) and `GCP_PUBLISHER_SERVICE_ACCOUNT` (Chrome Web Store account).
 - **Secret `GEMINI_DECISIONS_API_KEY`:** a Gemini API key created in Google AI Studio for the owner's billing-enabled project. In the Cloud console, restrict it to the Generative Language API. Optional variable `DECISION_MODEL` (default `gemini-decision-1`).
 - **Optional signal sources:**
-  - variable `GOOGLE_ALERTS_FEEDS` (space-separated Google Alerts RSS URLs; in Google Alerts set *Deliver to* → *RSS feed*);
-  - secret `TAVILY_API_KEY` (free Tavily account).
+  - secret `ALERTSRSSFEEDS`: Google Alerts RSS URLs separated by spaces or line breaks (in Google Alerts set *Deliver to* → *RSS feed*). It must be a secret, not a variable: run logs on this public repository are public, GitHub prints variable values in them, and each feed URL carries the owner's Google account number;
+  - secret `TAVILYAPI` (free Tavily account).
 
 **The detector's Mac:**
 - Claude desktop with the `raisemark-live-check` scheduled task.
 - Claude in Chrome connected.
 - `gh` signed in as the owner.
 - A local clone of this repository.
-- RaiseMark installed from the Chrome Web Store, with its local settings changed to the Grades 6–8 band: everything hidden but **Web-only search off**. With Web-only on, Google never shows AI Overviews, so there would be nothing to watch.
+- RaiseMark added by hand from the Chrome Web Store on an ordinary (unmanaged) Chrome profile, with its local settings changed to the Grades 6–8 band: everything hidden but **Web-only search off**. With Web-only on, Google never shows AI Overviews, so there would be nothing to watch.
 
 **Google Cloud (owner's project, billing on, budget alert set):**
 
-- **APIs enabled:** Vertex AI, Chrome Web Store, IAM Credentials, Security Token Service.
+- **APIs enabled:** Vertex AI, Generative Language (for the Decision 1 key), Chrome Web Store, IAM Credentials, Security Token Service.
 - **Workload Identity pool and provider:**
-  - It trusts GitHub's OIDC issuer only for this repository on `refs/heads/main` and `refs/heads/staging`.
-  - The provider maps `google.subject = assertion.sub`, plus `repository` and `ref` attributes.
+  - It trusts GitHub's OIDC issuer only for this repository, matched by its numeric owner and repository IDs (`repository_owner_id`, `repository_id`), on `refs/heads/main` and `refs/heads/staging`.
+  - The provider maps `google.subject = assertion.sub`, plus `repository`, `repository_id` and `ref` attributes.
+  - This repository was created after July 15, 2026, so GitHub's subject claims carry the numeric IDs too: `repo:andrewgitnersolutions@246602164/RM-AI-Search-Guard@1465969418:…` (written `<subject>` below). Check the live prefix with `gh api repos/<owner>/<repo>/actions/oidc/customization/sub`.
 - **Service accounts:**
-  - **`raisemark-agent`** has `roles/aiplatform.user`. Only the subject `repo:<owner>/<repo>:ref:refs/heads/main` may impersonate it (the agent jobs).
-  - **`raisemark-publisher`** has no project roles. Only the subject `repo:<owner>/<repo>:environment:production` may impersonate it (the store jobs).
+  - **`raisemark-agent`** has `roles/aiplatform.user`. Only the subject `<subject>:ref:refs/heads/main` may impersonate it (the agent jobs).
+  - **`raisemark-publisher`** has no project roles. Only the subject `<subject>:environment:production` may impersonate it (the store jobs).
   - **Add the publisher's email in the Chrome Web Store dashboard → Account → Service account.** The store allows one per publisher.
 
 ## 8. Costs

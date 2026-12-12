@@ -1,35 +1,34 @@
 /**
- * Bot PR router: for each open bot-fix PR into staging, decide whether to merge it, start the
- * response agent, flag it for the owner, or wait. Runs on CI completion, CodeRabbit reviews, a
- * 20-minute schedule and manual dispatch (bot-router.yml).
+ * Bot PR router: for each open bot-fix PR into staging, decide whether to merge it, flag it for the
+ * owner, or wait. Runs on CI completion, a 20-minute schedule and manual dispatch (bot-router.yml).
+ * There is no CodeRabbit step: CodeRabbit won't review a PR opened by a bot account that has no
+ * CodeRabbit seat, and the owner's plan can't assign one (it refused both the bot's and the owner's
+ * request, 2026-12-12). So a bot PR merges once ci-gate is green on its latest commit. The owner is
+ * emailed when the fix agent opens the PR and can stop it with `needs-human` or by closing it.
  * Runs in: Node in GitHub Actions with the bot App token (merges by GITHUB_TOKEN wouldn't trigger
  * the release workflow). Network: GitHub API via gh only.
- * Must never: merge without a green ci-gate on HEAD and a clean CodeRabbit result on HEAD; merge
- * pipeline-test, parked, draft or needs-human PRs; use GitHub auto-merge; read non-CodeRabbit comments.
- * Shared with: scripts/bot/github.mjs, scripts/bot/response-agent.mjs (MAX_CYCLES), test U-30.
+ * Must never: merge without a green ci-gate from GitHub Actions on HEAD; merge pipeline-test,
+ * parked, draft or needs-human PRs; use GitHub auto-merge; act on comment text other than the
+ * bot's own markers.
+ * Shared with: scripts/bot/github.mjs, test U-30.
  */
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CODERABBIT, actionableCount, gh, ghCli, repo } from "./github.mjs";
+import { gh, ghCli, repo } from "./github.mjs";
 
-export const MAX_CYCLES = 3;
 const CI_CHECK = "ci-gate";
-const CODERABBIT_CHECK = "CodeRabbit";
-// CodeRabbit marks its check done slightly before its review lands; wait this long before treating
-// "check done, no review" as "nothing to report".
-const REVIEW_SETTLE_MINUTES = 5;
-const REVIEW_TIMEOUT_HOURS = 6;
+const CI_TIMEOUT_HOURS = 6;
 const DRAFT_TIMEOUT_HOURS = 2;
 const PARKED_TIMEOUT_DAYS = 3;
-const DISPATCH_MARK = "rm-response-dispatched";
 const FLAG_MARK = "rm-needs-human";
+const WOULD_MERGE_MARK = "rm-would-merge";
 
 /**
  * Decide what to do with one PR. Pure, so U-30 can test every branch.
  * @param {{ draft: boolean, labels: string[], hoursSincePush: number, daysOpen: number,
- *   ci: "success"|"failure"|"pending"|"missing", crCheck: { conclusion: string|null, minutesAgo: number }|null,
- *   crActionableOnHead: number|null, cycles: number, dispatchedForHead: boolean }} s - PR state.
- * @returns {{ action: "wait"|"merge"|"would-merge"|"respond"|"flag", reason: string }}
+ *   ci: "success"|"failure"|"pending"|"missing" }} s - PR state.
+ * @returns {{ action: "wait"|"merge"|"would-merge"|"flag", reason: string }} Anything short of a
+ *   green ci-gate on HEAD is "wait" or "flag", never a merge (fail closed).
  */
 export function decide(s) {
   const has = (l) => s.labels.includes(l);
@@ -42,38 +41,27 @@ export function decide(s) {
   }
   if (s.ci === "failure") return { action: "flag", reason: "ci-gate failed on HEAD" };
   if (s.ci !== "success") {
-    return s.hoursSincePush >= REVIEW_TIMEOUT_HOURS ? { action: "flag", reason: "ci-gate has not finished on HEAD" } : { action: "wait", reason: "ci-gate pending" };
+    return s.hoursSincePush >= CI_TIMEOUT_HOURS ? { action: "flag", reason: "ci-gate has not finished on HEAD" } : { action: "wait", reason: "ci-gate pending" };
   }
-  if (s.crActionableOnHead !== null && s.crActionableOnHead > 0) {
-    if (s.cycles >= MAX_CYCLES) return { action: "flag", reason: `CodeRabbit still has comments after ${MAX_CYCLES} revisions` };
-    if (s.dispatchedForHead) return { action: "wait", reason: "response agent already started for HEAD" };
-    return { action: "respond", reason: `CodeRabbit posted ${s.crActionableOnHead} actionable comment(s) on HEAD` };
-  }
-  const clean =
-    s.crActionableOnHead === 0 ||
-    (s.crActionableOnHead === null && s.crCheck?.conclusion === "success" && s.crCheck.minutesAgo >= REVIEW_SETTLE_MINUTES);
-  if (clean) return has("pipeline-test") ? { action: "would-merge", reason: "pipeline test: all gates passed" } : { action: "merge", reason: "ci-gate green and CodeRabbit clean on HEAD" };
-  if (s.hoursSincePush >= REVIEW_TIMEOUT_HOURS) return { action: "flag", reason: `CodeRabbit has not reviewed HEAD within ${REVIEW_TIMEOUT_HOURS} hours` };
-  return { action: "wait", reason: "waiting for CodeRabbit" };
+  return has("pipeline-test") ? { action: "would-merge", reason: "pipeline test: ci-gate green on HEAD" } : { action: "merge", reason: "ci-gate green on HEAD" };
 }
 
 /**
  * Collect the state decide() needs for one PR.
  * @param {object} p - PR from the list API.
- * @returns {object} State plus head sha and comment bodies.
+ * @returns {{ sha: string, comments: object[], state: object }} State plus head sha and comments
+ *   (read only for the bot's own markers).
  */
 function stateFor(p) {
   const r = repo();
   const sha = p.head.sha;
-  const runs = gh(`repos/${r}/commits/${sha}/check-runs?per_page=100`).check_runs ?? [];
-  const latest = (name) => runs.filter((c) => c.name === name).sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))[0] ?? null;
-  const ciRun = latest(CI_CHECK);
-  const crRun = runs.filter((c) => c.name === CODERABBIT_CHECK && c.app?.slug === "coderabbitai").sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))[0] ?? null;
+  // Only GitHub Actions' own ci-gate run counts, so another app's check with the same name can't
+  // stand in for it.
+  const ciRun = (gh(`repos/${r}/commits/${sha}/check-runs?check_name=${CI_CHECK}&per_page=100`).check_runs ?? [])
+    .filter((c) => c.app?.slug === "github-actions")
+    .sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))[0] ?? null;
   const ci = !ciRun ? "missing" : ciRun.status !== "completed" ? "pending" : ciRun.conclusion === "success" ? "success" : "failure";
-  const reviews = gh(`repos/${r}/pulls/${p.number}/reviews`, { paginate: true }).filter((rv) => rv.user?.login === CODERABBIT && rv.commit_id === sha);
-  const counts = reviews.map((rv) => actionableCount(rv.body)).filter((n) => n !== null);
   const commits = gh(`repos/${r}/pulls/${p.number}/commits`, { paginate: true });
-  const headCommit = commits.at(-1);
   const comments = gh(`repos/${r}/issues/${p.number}/comments`, { paginate: true });
   const now = Date.now();
   return {
@@ -82,13 +70,9 @@ function stateFor(p) {
     state: {
       draft: p.draft,
       labels: p.labels.map((l) => l.name),
-      hoursSincePush: (now - Date.parse(headCommit?.commit?.committer?.date ?? p.updated_at)) / 3.6e6,
+      hoursSincePush: (now - Date.parse(commits.at(-1)?.commit?.committer?.date ?? p.updated_at)) / 3.6e6,
       daysOpen: (now - Date.parse(p.created_at)) / 8.64e7,
       ci,
-      crCheck: crRun && crRun.status === "completed" ? { conclusion: crRun.conclusion, minutesAgo: (now - Date.parse(crRun.completed_at)) / 6e4 } : null,
-      crActionableOnHead: counts.length ? counts.at(-1) : null,
-      cycles: commits.filter((c) => /^bot: revise/.test(c.commit?.message ?? "")).length,
-      dispatchedForHead: comments.some((c) => (c.body ?? "").includes(`<!-- ${DISPATCH_MARK}:${sha} -->`)),
     },
   };
 }
@@ -114,6 +98,10 @@ export function routeAll() {
   const prs = gh(`repos/${r}/pulls?state=open&base=staging&per_page=100`).filter(
     (p) => /^bot\/fix-/.test(p.head.ref) && p.head.repo?.full_name === r && p.labels.some((l) => l.name === "bot-fix"),
   );
+  // Markers only count in the bot's own comments, so nobody else can suppress a notice. BOT_LOGIN
+  // comes from the App token step; without it, fall back to any author.
+  const botLogin = process.env.BOT_LOGIN;
+  const mine = (c) => !botLogin || c.user?.login === botLogin;
   const log = [];
   for (const p of prs) {
     const { sha, comments, state } = stateFor(p);
@@ -123,14 +111,9 @@ export function routeAll() {
       ghCli(["pr", "merge", String(p.number), "--repo", r, "--squash", "--delete-branch", "--match-head-commit", sha]);
       notify(p.number, `merged into \`staging\` (${d.reason}). The release workflow builds, tests and publishes it next.`);
     } else if (d.action === "would-merge") {
-      if (!comments.some((c) => (c.body ?? "").includes(`<!-- rm-would-merge:${sha} -->`))) {
-        notify(p.number, `pipeline test passed every gate on \`${sha.slice(0, 7)}\`. It would merge now; \`pipeline-test\` PRs never merge, so close it when you're done.`, `rm-would-merge:${sha}`);
+      if (!comments.some((c) => mine(c) && (c.body ?? "").includes(`<!-- ${WOULD_MERGE_MARK}:${sha} -->`))) {
+        notify(p.number, `pipeline test passed every gate on \`${sha.slice(0, 7)}\`. It would merge now; \`pipeline-test\` PRs never merge, so close it when you're done.`, `${WOULD_MERGE_MARK}:${sha}`);
       }
-    } else if (d.action === "respond") {
-      // Dispatched with GITHUB_TOKEN (workflow_dispatch is the one event it may trigger), so the
-      // bot App needs no Actions write permission.
-      ghCli(["workflow", "run", "response-agent.yml", "--repo", r, "--ref", process.env.ROUTER_REF || "main", "-f", `pr=${p.number}`, "-f", `head_sha=${sha}`], process.env.DISPATCH_TOKEN);
-      notify(p.number, `the response agent started (cycle ${state.cycles + 1} of ${MAX_CYCLES}) to answer CodeRabbit on \`${sha.slice(0, 7)}\`.`, `${DISPATCH_MARK}:${sha}`);
     } else if (d.action === "flag") {
       ghCli(["pr", "edit", String(p.number), "--repo", r, "--add-label", "needs-human"]);
       notify(p.number, `this bot PR needs you: ${d.reason}. Nothing will merge until you remove the \`needs-human\` label or close the PR.`, FLAG_MARK);

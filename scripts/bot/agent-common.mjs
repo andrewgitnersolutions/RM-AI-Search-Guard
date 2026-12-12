@@ -2,15 +2,14 @@
  * Shared pieces of the agents: the writing-model call (Gemini on Vertex AI), the closed-set
  * decision call (Gemini Decision 1), the JSON answer schema, applying additions to
  * google-dom.json, running the local gates, and making model text safe to post in a public PR.
- * Runs in: Node in GitHub Actions (fix-agent.yml, response-agent.yml, signal-watch.yml) or locally
+ * Runs in: Node in GitHub Actions (fix-agent.yml, signal-watch.yml) or locally
  * with mocks. Network: only the Vertex AI and Decisions API calls, and only when no mock is given.
  * Must never: let model output reach anything but google-dom.json entries and escaped PR text;
  * run model output as code; send student data (inputs are a sanitized fixture, public news items
  * and repo data only).
- * Shared with: scripts/bot/fix-agent.mjs, scripts/bot/response-agent.mjs,
- * scripts/bot/decision-gate.mjs, scripts/signals/watch.mjs.
+ * Shared with: scripts/bot/fix-agent.mjs, scripts/bot/decision-gate.mjs, scripts/signals/watch.mjs.
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -251,26 +250,48 @@ export function writeGoogleDom(data, file = GOOGLE_DOM_PATH) {
 }
 
 /**
+ * Run one gate command from the repository root with the pre-promotion build target.
+ * @param {string} cmd - Executable.
+ * @param {string[]} args - Arguments.
+ * @returns {{ ok: boolean, output: string }} On failure, the failing lines (trimmed).
+ */
+function runStep(cmd, args) {
+  const env = { ...process.env, RM_PRE_PROMOTE: "1", RM_TARGETS: "build" };
+  const r = spawnSync(cmd, args, { cwd: ROOT, env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (r.status === 0) return { ok: true, output: "" };
+  const text = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
+  const failing = text.split("\n").filter((l) => /✖|not ok|Error|assert|still visible|hidden|refuse|invalid|matches|didn't find/i.test(l)).slice(0, 60).join("\n");
+  return { ok: false, output: `$ ${cmd} ${args.join(" ")}\n${(failing || text).slice(0, 4000)}` };
+}
+
+/**
  * Run the local gates a bot change must pass before it is pushed: build, the static and unit
- * suites (pre-promotion), and the bot browser tests (B-19, B-20, B-21).
+ * suites (pre-promotion), the bot browser tests (B-19, B-20, B-21) and the detector probe tests
+ * (B-22). These are the browser tests ci-gate runs on bot cases, so a change that passes here
+ * doesn't fail CI on its own case.
  * @returns {{ ok: boolean, output: string }} Trimmed output of the first failing step.
  */
 export function runGates() {
-  const env = { ...process.env, RM_PRE_PROMOTE: "1", RM_TARGETS: "build" };
   const steps = [
     ["npm", ["run", "build"]],
     [process.execPath, ["--test", "tests/static/*.test.mjs", "tests/unit/*.test.mjs"]],
     [process.execPath, ["--test", "--test-concurrency=1", "tests/browser/bot.test.mjs"]],
+    [process.execPath, ["--test", "--test-concurrency=1", "tests/browser/detector.test.mjs"]],
   ];
   for (const [cmd, args] of steps) {
-    const r = spawnSync(cmd, args, { cwd: ROOT, env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-    if (r.status !== 0) {
-      const text = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
-      const failing = text.split("\n").filter((l) => /✖|not ok|Error|assert|still visible|hidden|refuse|invalid|matches/i.test(l)).slice(0, 60).join("\n");
-      return { ok: false, output: `$ ${cmd} ${args.join(" ")}\n${(failing || text).slice(0, 4000)}` };
-    }
+    const r = runStep(cmd, args);
+    if (!r.ok) return r;
   }
   return { ok: true, output: "" };
+}
+
+/**
+ * Check that the detector's probe finds every bot case's leaked element (B-22b), without RaiseMark.
+ * The probe doesn't read google-dom.json, so no selector change can fix a failure here.
+ * @returns {{ ok: boolean, output: string }} Trimmed output on failure.
+ */
+export function runProbeCheck() {
+  return runStep(process.execPath, ["--test", "--test-concurrency=1", "--test-name-pattern=^B-22b ", "tests/browser/detector.test.mjs"]);
 }
 
 /**
@@ -308,15 +329,6 @@ export function readCase(id) {
   if (!/^[a-z0-9][a-z0-9-]{0,59}$/.test(id)) throw new Error(`bad case id ${id}`);
   const c = JSON.parse(readFileSync(path.join(ROOT, "tests/browser/bot-cases", `${id}.json`), "utf8"));
   return { id, ...c, html: readFileSync(path.join(ROOT, "tests/browser/fixtures", c.fixture), "utf8") };
-}
-
-/**
- * Read google-dom.json as it is at a git ref.
- * @param {string} ref - Git ref.
- * @returns {object} Parsed data.
- */
-export function googleDomAt(ref) {
-  return JSON.parse(execFileSync("git", ["show", `${ref}:src/shared/google-dom.json`], { cwd: ROOT, encoding: "utf8" }));
 }
 
 /**

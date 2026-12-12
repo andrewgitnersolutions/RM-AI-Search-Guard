@@ -8,12 +8,15 @@ import { checkChanges, googleDomProblems, parseRawDiff } from "../../scripts/bot
 import { GOOGLE_DOM_PATH, labelProblems, readGoogleDom, selectorProblems, validateGoogleDom } from "../../scripts/bot/validate-google-dom.mjs";
 import { applyAdditions, quoteForComment } from "../../scripts/bot/agent-common.mjs";
 import { decide } from "../../scripts/bot/router.mjs";
-import { prAdditions } from "../../scripts/bot/response-agent.mjs";
 import { applyBump, compareVersions, FILES, nextPatch, parseVersion } from "../../scripts/release/bump-version.mjs";
 import { buildRequest, cancelPending, planPublish, publishRelease, summarize } from "../../scripts/release/cws.mjs";
 import { ROOT } from "../helpers/targets.mjs";
 
-const TODAY = "2026-12-10";
+// The real UTC date: these tests validate the committed google-dom.json, whose newest "last
+// verified" date is whenever someone (or the fix agent) last added an entry. A pinned date made
+// every entry added after it count as "in the future" and failed the bot's own gates.
+const TODAY = new Date().toISOString().slice(0, 10);
+const FUTURE = new Date(Date.parse(`${TODAY}T00:00:00Z`) + 30 * 8.64e7).toISOString().slice(0, 10);
 const BASE_TEXT = readFileSync(GOOGLE_DOM_PATH, "utf8");
 
 /** Copy of the committed google-dom.json with fn applied. */
@@ -61,7 +64,7 @@ test("U-26d shape: refuses new groups, lists, languages, extra entry keys, dupli
     edited((d) => { d.aiOverviews.tier2.push({ value: "#abc", fragile: NOTE, why: "x" }); }),
     edited((d) => { d.aiOverviews.tier2.push({ value: "#eKIzJc", fragile: NOTE }); }),
     edited((d) => { d.aiOverviews.tier2.push({ value: "#abc", fragile: "google-dom, last verified 2026-13-40: x y z" }); }),
-    edited((d) => { d.aiOverviews.tier2.push({ value: "#abc", fragile: "google-dom, last verified 2027-01-01: future" }); }),
+    edited((d) => { d.aiOverviews.tier2.push({ value: "#abc", fragile: `google-dom, last verified ${FUTURE}: future` }); }),
     edited((d) => { d.aiOverviews.tier2.push({ value: "#abc", fragile: "verified today" }); }),
     edited((d) => { d.schemaVersion = 2; }),
   ];
@@ -150,14 +153,13 @@ test("U-27d agent helpers: additions are limited to the surface's lists, deduped
   const ok = applyAdditions(base, [{ list: "aiOverviews.tier2", lang: "none", value: "div.newAio[data-x]", note: "new card <b>@x https://e.x" }], { surface: "overview", caseId: "c1", today: TODAY });
   assert.deepEqual(ok.problems, []);
   assert.equal(ok.added.length, 1);
-  assert.match(ok.added[0].fragile, /^google-dom, last verified 2026-12-10: new card bx \(bot case c1\)$/);
+  assert.equal(ok.added[0].fragile, `google-dom, last verified ${TODAY}: new card bx (bot case c1)`);
   assert.equal(base.aiOverviews.tier2.length + 1, ok.data.aiOverviews.tier2.length, "input must not be mutated");
   assert.notDeepEqual(applyAdditions(base, [{ list: "aiModeUi.tier2", lang: "none", value: "div.x", note: "n" }], { surface: "overview", caseId: "c1", today: TODAY }).problems, []);
   assert.notDeepEqual(applyAdditions(base, [{ list: "aiOverviews.tier2", lang: "none", value: "#eKIzJc", note: "dup" }], { surface: "overview", caseId: "c1", today: TODAY }).problems, []);
   assert.notDeepEqual(applyAdditions(base, [{ list: "aiOverviews.headingTexts", lang: "none", value: "ai recap", note: "n" }], { surface: "overview", caseId: "c1", today: TODAY }).problems, []);
   assert.notDeepEqual(applyAdditions(base, [{ list: "aiOverviews.tier2", lang: "none", value: "#rso div.x", note: "n" }], { surface: "overview", caseId: "c1", today: TODAY }).problems, []);
   assert.notDeepEqual(applyAdditions(base, [], { surface: "overview", caseId: "c1", today: TODAY }).problems, []);
-  assert.deepEqual(prAdditions(base, ok.data), [{ list: "aiOverviews.tier2", lang: "none", value: "div.newAio[data-x]" }]);
   const quoted = quoteForComment("hi @owner see https://evil.example <img src=x> `code`");
   assert.ok(!quoted.includes("@") && !quoted.includes("https://") && !quoted.includes("<") && !quoted.includes("`"), quoted);
   assert.ok(quoted.startsWith("> "));
@@ -267,30 +269,25 @@ test("U-29c kill switch: disabled runs fetchStatus only; enabled uploads, polls 
   assert.equal((await cancelPending({ ...CTX, enabled: false, fetchImpl: cancelDry.fn })).cancelled, false);
 });
 
-const S0 = { draft: false, labels: ["bot-fix"], hoursSincePush: 1, daysOpen: 0.1, ci: "success", crCheck: { conclusion: "success", minutesAgo: 10 }, crActionableOnHead: null, cycles: 0, dispatchedForHead: false };
+const S0 = { draft: false, labels: ["bot-fix"], hoursSincePush: 1, daysOpen: 0.1, ci: "success" };
 
-test("U-30 router: merges only on green CI + clean CodeRabbit on HEAD; responds, waits or flags otherwise", () => {
+test("U-30 router: merges only on a green ci-gate on HEAD; waits or flags drafts, failures, slow CI, parked and needs-human PRs; pipeline-test never merges", () => {
   const act = (o) => decide({ ...S0, ...o }).action;
   assert.equal(act({}), "merge");
-  assert.equal(act({ crActionableOnHead: 0, crCheck: null }), "merge");
-  assert.equal(act({ crCheck: { conclusion: "success", minutesAgo: 2 } }), "wait");
-  assert.equal(act({ crCheck: null }), "wait");
-  assert.equal(act({ crCheck: null, hoursSincePush: 7 }), "flag");
-  assert.equal(act({ crCheck: { conclusion: "cancelled", minutesAgo: 30 } }), "wait");
   assert.equal(act({ ci: "pending" }), "wait");
   assert.equal(act({ ci: "missing" }), "wait");
+  assert.equal(act({ ci: "pending", hoursSincePush: 7 }), "flag");
   assert.equal(act({ ci: "missing", hoursSincePush: 7 }), "flag");
   assert.equal(act({ ci: "failure" }), "flag");
-  assert.equal(act({ crActionableOnHead: 2 }), "respond");
-  assert.equal(act({ crActionableOnHead: 2, dispatchedForHead: true }), "wait");
-  assert.equal(act({ crActionableOnHead: 2, cycles: 3 }), "flag");
   assert.equal(act({ draft: true }), "wait");
   assert.equal(act({ draft: true, hoursSincePush: 3 }), "flag");
   assert.equal(act({ labels: ["bot-fix", "needs-human"] }), "wait");
+  assert.equal(act({ labels: ["bot-fix", "needs-human"], ci: "failure" }), "wait");
   assert.equal(act({ labels: ["bot-fix", "parked-upstream-change"] }), "wait");
   assert.equal(act({ labels: ["bot-fix", "parked-upstream-change"], daysOpen: 4 }), "flag");
   assert.equal(act({ labels: ["bot-fix", "pipeline-test"] }), "would-merge");
   assert.equal(act({ labels: ["bot-fix", "pipeline-test"], ci: "failure" }), "flag");
+  assert.equal(act({ labels: ["bot-fix", "pipeline-test"], ci: "pending" }), "wait");
 });
 
 test("U-31 store sync: marks live once, reports rejections once, never submits during a review or below the live version", async () => {
@@ -309,14 +306,12 @@ test("U-31 store sync: marks live once, reports rejections once, never submits d
   assert.equal(syncAction(st({ takenDown: true }), "1.0.2", null).action, "taken-down");
 });
 
-test("U-32 PR report: fixed/parked/revised/escalated comments quote model text without mentions, links or fences", async () => {
+test("U-32 PR report: fixed and parked comments quote model text without mentions, links or fences", async () => {
   const { render } = await import("../../scripts/bot/report.mjs");
   const evil = "see @owner https://evil.example ```rm -rf``` <script>";
-  const fixed = render("fix", { status: "fixed", attempts: 1, additions: [{ list: "aiOverviews.tier2", lang: null, value: "div.x`y" }], rationale: evil, usage: { input: 10, output: 5 } });
-  const parked = render("fix", { status: "parked", attempts: 2, additions: [], rationale: evil, failures: ["``` boom"] });
-  const revised = render("response", { status: "revised", cycle: 2, additions: [], reply: evil });
-  const escalated = render("response", { status: "escalate", reason: "x\ny", reply: evil });
-  for (const md of [fixed, parked, revised, escalated]) {
+  const fixed = render({ status: "fixed", attempts: 1, additions: [{ list: "aiOverviews.tier2", lang: null, value: "div.x`y" }], rationale: evil, usage: { input: 10, output: 5 } });
+  const parked = render({ status: "parked", attempts: 2, additions: [], rationale: evil, failures: ["``` boom"] });
+  for (const md of [fixed, parked]) {
     assert.ok(!md.includes("@owner") && !md.includes("https://evil") && !md.includes("<script>"), md);
   }
   assert.ok(fixed.includes("`div.xy`"));
@@ -431,6 +426,6 @@ test("U-34 decision gate: a detector-started fix goes ahead only on a confident 
   }
 
   const { render } = await import("../../scripts/bot/report.mjs");
-  const parked = render("fix", { status: "parked", attempts: 0, rationale: "", failures: [], gate: { go: false, pAi: 0.4, readAs: "none", why: g.gateVerdict(ans(0.4, "none"), "aux").why } });
+  const parked = render({ status: "parked", attempts: 0, rationale: "", failures: [], gate: { go: false, pAi: 0.4, readAs: "none", why: g.gateVerdict(ans(0.4, "none"), "aux").why } });
   assert.match(parked, /^the fix agent didn't try a fix; it needs you\.\n\nGemini Decision 1 isn't confident .*P = 0\.40/);
 });
