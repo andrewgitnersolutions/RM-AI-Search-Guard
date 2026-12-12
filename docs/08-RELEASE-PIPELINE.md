@@ -34,7 +34,7 @@ There is no human approval step. You get an email when an agent starts work and 
    - A failed call also parks it (fail closed).
    - The detector's free-text note never reaches it.
    - Fixes you start yourself skip this step.
-4. **Propose selectors.** First, `scripts/bot/fix-agent.mjs` checks that the detector's probe sees the element as an AI feature (test B-22b). If it doesn't, no selector change could pass CI, so the case parks before any model call. Otherwise it asks **Gemini 4 Hydrogen on Vertex AI** (`gemini-4-hydrogen`, JSON-schema output) for at most 5 additions to `src/shared/google-dom.json`. The script validates them, writes the file, and runs the build plus every static and unit test, the bot browser tests and the detector probe tests (the browser tests `ci-gate` runs on bot cases). If they fail, it feeds the failure back once. It then marks the PR ready, or parks it (`parked-upstream-change` + `needs-human`) when the leak can't be fixed by data alone.
+4. **Propose selectors.** The fix agent runs `staging`'s scripts and tests, so it first stops if they differ from `main`'s (see §3, "Staging sync"). Then `scripts/bot/fix-agent.mjs` checks that the detector's probe sees the element as an AI feature (test B-22b). If it doesn't, no selector change could pass CI, so the case parks before any model call. Otherwise it asks **Gemini 4 Hydrogen on Vertex AI** (`gemini-4-hydrogen`, JSON-schema output) for at most 5 additions to `src/shared/google-dom.json`. The script validates them, writes the file, and runs the build plus every static and unit test, the bot browser tests and the detector probe tests (the browser tests `ci-gate` runs on bot cases). If they fail, it feeds the failure back once. It then marks the PR ready, or parks it (`parked-upstream-change` + `needs-human`) when the leak can't be fixed by data alone.
 5. **Check.** `ci-gate` runs on the PR. There is no CodeRabbit step for bot PRs: CodeRabbit won't review a PR opened by a bot account unless the bot has a CodeRabbit seat, and the owner's plan can't assign one. It refused both the bot's and the owner's `@coderabbitai review` (2026-12-12). The email you get when the agent opens the PR is your chance to stop it: add `needs-human` or close it.
 6. **Merge.** The **bot-router** (on CI completion and every 20 minutes) squash-merges into `staging` once `ci-gate` from GitHub Actions is green on the PR's current commit. It never uses GitHub auto-merge. It flags the PR `needs-human` and emails you if CI fails, CI hasn't finished within 6 hours, the PR stays a draft over 2 hours, or it stays parked over 3 days. PRs labeled `pipeline-test` never merge; the router only says it *would* merge.
 7. **Release.** Any `src/` change on `staging` starts **release**:
@@ -97,6 +97,13 @@ Everything else (code, tests, workflows, `static-guard.css`, the safety guard, `
 
 Bot-added selectors hide through the JavaScript sweep, not `static-guard.css`. A new layout may flash briefly before the first sweep until a human mirrors the selector into the CSS.
 
+**Staging sync (2026-12-12).** One bot PR may change files outside the list above: the sync PR, which copies only what a human has already merged into `main`. The fix agent and `ci-gate` on bot PRs run `staging`'s scripts and tests, but pipeline changes land on `main`, and `staging` used to catch up only at the next release. In between, bot fixes crashed or failed on stale tests.
+
+- **What it copies:** everything except `src/`, `dist/`, `tests/browser/fixtures/bot-*` and `tests/browser/bot-cases/`. Those reach `staging` only through bot fix PRs and releases, so unreleased bot work survives and a sync never starts a release.
+- **How:** `sync-staging.yml` runs on every push to `main`. It rebuilds the branch `sync/staging-from-main` as one commit on `staging` (`scripts/bot/staging-sync.mjs apply`), opens or updates the PR (label `staging-sync`), or closes it when `staging` already matches.
+- **Check:** for `sync/*` branches, `ci-gate` runs `staging-sync.mjs verify`. The PR must be exactly one commit that names a `main` commit (`Main-Commit:` line), match it on every copied path, and touch nothing kept. The router merges it once `ci-gate` is green, without an email; if CI fails it flags `needs-human` and emails you as usual.
+- **Guards:** the fix agent runs `staging-sync.mjs drift` before anything else and stops, without using up a daily run, if `staging` is behind; start it again after the sync PR merges. The release runs the same copy before merging `main`, so a sync PR that hasn't landed yet can't make that merge conflict. Each of these runs `main`'s copy of the script, since `staging`'s may be the stale one.
+
 ## 4. Privacy
 
 - **Capture snippets only from a synthetic query** (for example "how do volcanoes form"), **never from a student device or a real student search.** The detector only runs its fixed test searches and signal searches that pass a strict character check. The sanitized fixture is committed to this **public** repository, and Actions logs are public too.
@@ -138,7 +145,7 @@ Every email is a GitHub notification for an `@mention` of `NOTIFY_USER`. Keep *P
 
 - **Branches:** `main` and `staging`. Both have a ruleset: PR required, `ci-gate` required, no force-push or deletion, and the RaiseMark Bot App as the only bypass.
 - **Environment:** `production`, deployment branches `main` and `staging`.
-- **Labels:** `bot-fix`, `needs-human`, `parked-upstream-change`, `pipeline-test`, `signal`.
+- **Labels:** `bot-fix`, `needs-human`, `parked-upstream-change`, `pipeline-test`, `signal`, `staging-sync` (`sync-staging.yml` creates it if it's missing).
 - **GitHub App "RaiseMark Bot"** (installed on this repository only):
   - **Read and write:** Contents, Pull requests, Issues, Commit statuses, and Workflows. The release merges `main`'s workflow edits into `staging`, and GitHub refuses that push from an App without Workflows.
   - **Read:** Actions, Checks.
@@ -182,7 +189,7 @@ Every email is a GitHub notification for an `@mention` of `NOTIFY_USER`. Keep *P
 
 ## 9. Tests
 
-See `docs/07` §8 for test IDs: S-08, S-09, U-26–U-34, B-19–B-22c. Run them with `npm test` and `npm run test:browser` like every other test.
+See `docs/07` §8 for test IDs: S-08, S-09, U-26–U-35, B-19–B-22c. Run them with `npm test` and `npm run test:browser` like every other test.
 
 **Not covered until the owner finishes setup:**
 - a real store upload;

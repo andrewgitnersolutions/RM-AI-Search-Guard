@@ -1,4 +1,5 @@
-# Release (D9): on every src/ change merged into staging, merge main in, bump the patch version,
+# Release (D9): on every src/ change merged into staging, copy main's pipeline files and merge main
+# in (scripts/bot/staging-sync.mjs), bump the patch version,
 # build, run every test, promote dist/, commit "release: vX", zip dist/ once (SHA-256 recorded),
 # fast-forward main, create the GitHub Release, then publish THAT zip to the Chrome Web Store from
 # the production environment. CWS_PUBLISH_ENABLED (repo variable) is the kill switch: anything but
@@ -50,15 +51,20 @@ jobs:
         with:
           app-slug: ${{ steps.app.outputs.app-slug }}
           token: ${{ steps.app.outputs.token }}
-      - name: Merge main into staging (human changes land on main)
-        run: |
-          set -euo pipefail
-          git fetch origin main --tags
-          git merge --no-edit origin/main -m "Merge main into staging for release"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
+      - name: Merge main into staging (human changes land on main)
+        run: |
+          set -euo pipefail
+          git fetch origin main --tags
+          # Copy main's pipeline files first, as sync-staging.yml does. A sync PR that hasn't landed
+          # yet would otherwise make this merge conflict on lines main changed twice. main's copy of
+          # the script, because staging's may be the stale one.
+          git show origin/main:scripts/bot/staging-sync.mjs > "$RUNNER_TEMP/staging-sync.mjs"
+          node "$RUNNER_TEMP/staging-sync.mjs" apply origin/main
+          git merge --no-edit origin/main -m "Merge main into staging for release"
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - id: bump
@@ -108,7 +114,7 @@ jobs:
         run: |
           set -euo pipefail
           range="HEAD"; [ -n "$PREV" ] && range="$PREV..HEAD"
-          git log --format='%s' $range | grep -v '^release:' | grep -v '^Merge main into staging' > "$RUNNER_TEMP/changes.txt" || true
+          git log --format='%s' $range | grep -v '^release:' | grep -v '^Merge main into staging' | grep -v '^sync: ' > "$RUNNER_TEMP/changes.txt" || true
           prs=$(grep -oE '\(#[0-9]+\)$' "$RUNNER_TEMP/changes.txt" | tr -d '(#)' | sort -un | tr '\n' ' ' | sed 's/ $//' || true)
           { echo "Automated release built from \`staging\` by the release workflow."; echo; echo "Changes:"; sed 's/^/- /' "$RUNNER_TEMP/changes.txt"; } > "$RUNNER_TEMP/notes.md"
           echo "prs=$prs" >> "$GITHUB_OUTPUT"
