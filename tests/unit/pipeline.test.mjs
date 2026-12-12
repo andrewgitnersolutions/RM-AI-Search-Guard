@@ -7,8 +7,7 @@ import { test } from "node:test";
 import { checkChanges, googleDomProblems, parseRawDiff } from "../../scripts/bot/check-allowlist.mjs";
 import { GOOGLE_DOM_PATH, labelProblems, readGoogleDom, selectorProblems, validateGoogleDom } from "../../scripts/bot/validate-google-dom.mjs";
 import { applyAdditions, quoteForComment } from "../../scripts/bot/agent-common.mjs";
-import { decide, reviewRequestBody, reviewRequestsFor } from "../../scripts/bot/router.mjs";
-import { prAdditions } from "../../scripts/bot/response-agent.mjs";
+import { decide } from "../../scripts/bot/router.mjs";
 import { applyBump, compareVersions, FILES, nextPatch, parseVersion } from "../../scripts/release/bump-version.mjs";
 import { buildRequest, cancelPending, planPublish, publishRelease, summarize } from "../../scripts/release/cws.mjs";
 import { ROOT } from "../helpers/targets.mjs";
@@ -161,7 +160,6 @@ test("U-27d agent helpers: additions are limited to the surface's lists, deduped
   assert.notDeepEqual(applyAdditions(base, [{ list: "aiOverviews.headingTexts", lang: "none", value: "ai recap", note: "n" }], { surface: "overview", caseId: "c1", today: TODAY }).problems, []);
   assert.notDeepEqual(applyAdditions(base, [{ list: "aiOverviews.tier2", lang: "none", value: "#rso div.x", note: "n" }], { surface: "overview", caseId: "c1", today: TODAY }).problems, []);
   assert.notDeepEqual(applyAdditions(base, [], { surface: "overview", caseId: "c1", today: TODAY }).problems, []);
-  assert.deepEqual(prAdditions(base, ok.data), [{ list: "aiOverviews.tier2", lang: "none", value: "div.newAio[data-x]" }]);
   const quoted = quoteForComment("hi @owner see https://evil.example <img src=x> `code`");
   assert.ok(!quoted.includes("@") && !quoted.includes("https://") && !quoted.includes("<") && !quoted.includes("`"), quoted);
   assert.ok(quoted.startsWith("> "));
@@ -271,71 +269,25 @@ test("U-29c kill switch: disabled runs fetchStatus only; enabled uploads, polls 
   assert.equal((await cancelPending({ ...CTX, enabled: false, fetchImpl: cancelDry.fn })).cancelled, false);
 });
 
-const S0 = {
-  draft: false, labels: ["bot-fix"], hoursSincePush: 1, daysOpen: 0.1, ci: "success",
-  crCheck: { conclusion: "success", title: "Finished", minutesAgo: 10 }, crRunning: false,
-  crActionableOnHead: null, cycles: 0, dispatchedForHead: false, reviewRequests: { count: 1, minutesSinceLast: 10 },
-};
-const SKIPPED = { conclusion: "skipped", title: "Review skipped: manual review required for this OSS repository", minutesAgo: 30 };
-const RATE_LIMITED = { conclusion: "success", title: "Review rate limited", minutesAgo: 30 };
+const S0 = { draft: false, labels: ["bot-fix"], hoursSincePush: 1, daysOpen: 0.1, ci: "success" };
 
-test("U-30 router: merges only on green CI + a finished, clean CodeRabbit review of HEAD; asks CodeRabbit to review, responds, waits or flags otherwise", () => {
+test("U-30 router: merges only on a green ci-gate on HEAD; waits or flags drafts, failures, slow CI, parked and needs-human PRs; pipeline-test never merges", () => {
   const act = (o) => decide({ ...S0, ...o }).action;
   assert.equal(act({}), "merge");
-  assert.equal(act({ crActionableOnHead: 0, crCheck: null }), "merge");
-  assert.equal(act({ crCheck: { conclusion: "success", title: "Finished", minutesAgo: 2 } }), "wait");
-  assert.equal(act({ crCheck: null }), "wait");
-  assert.equal(act({ crCheck: null, hoursSincePush: 7 }), "flag");
-  assert.equal(act({ crCheck: { conclusion: "cancelled", title: "", minutesAgo: 30 } }), "wait");
-  // A passing check that isn't a finished review (rate limited, renamed, untitled) never merges.
-  assert.equal(act({ crCheck: RATE_LIMITED }), "wait");
-  assert.equal(act({ crCheck: { conclusion: "success", title: "", minutesAgo: 30 } }), "wait");
-  assert.equal(act({ crCheck: RATE_LIMITED, labels: ["bot-fix", "pipeline-test"] }), "wait");
-  assert.equal(act({ crCheck: RATE_LIMITED, hoursSincePush: 7 }), "flag");
-  // The bot asks CodeRabbit once CI is green, again after an hour, at most 6 times, never mid-review.
-  assert.equal(act({ crCheck: SKIPPED, reviewRequests: { count: 0, minutesSinceLast: null } }), "request-review");
-  assert.equal(act({ crCheck: null, reviewRequests: { count: 0, minutesSinceLast: null } }), "request-review");
-  assert.equal(act({ ci: "pending", crCheck: SKIPPED, reviewRequests: { count: 0, minutesSinceLast: null } }), "wait");
-  assert.equal(act({ ci: "failure", crCheck: SKIPPED, reviewRequests: { count: 0, minutesSinceLast: null } }), "flag");
-  assert.equal(act({ crCheck: RATE_LIMITED, reviewRequests: { count: 1, minutesSinceLast: 70 } }), "request-review");
-  assert.equal(act({ crCheck: SKIPPED, reviewRequests: { count: 2, minutesSinceLast: 30 } }), "wait");
-  assert.equal(act({ crCheck: null, crRunning: true, reviewRequests: { count: 1, minutesSinceLast: 120 } }), "wait");
-  assert.equal(act({ crCheck: SKIPPED, reviewRequests: { count: 6, minutesSinceLast: 120 } }), "wait");
-  assert.equal(act({ crCheck: { conclusion: "success", title: "Finished", minutesAgo: 2 }, reviewRequests: { count: 0, minutesSinceLast: null } }), "wait");
-  assert.equal(act({ crCheck: SKIPPED, labels: ["bot-fix", "pipeline-test"], reviewRequests: { count: 0, minutesSinceLast: null } }), "request-review");
-  assert.match(decide({ ...S0, crCheck: SKIPPED, hoursSincePush: 7, reviewRequests: { count: 6, minutesSinceLast: 50 } }).reason, /asked 6 times/);
   assert.equal(act({ ci: "pending" }), "wait");
   assert.equal(act({ ci: "missing" }), "wait");
+  assert.equal(act({ ci: "pending", hoursSincePush: 7 }), "flag");
   assert.equal(act({ ci: "missing", hoursSincePush: 7 }), "flag");
   assert.equal(act({ ci: "failure" }), "flag");
-  assert.equal(act({ crActionableOnHead: 2 }), "respond");
-  assert.equal(act({ crActionableOnHead: 2, dispatchedForHead: true }), "wait");
-  assert.equal(act({ crActionableOnHead: 2, cycles: 3 }), "flag");
   assert.equal(act({ draft: true }), "wait");
   assert.equal(act({ draft: true, hoursSincePush: 3 }), "flag");
   assert.equal(act({ labels: ["bot-fix", "needs-human"] }), "wait");
+  assert.equal(act({ labels: ["bot-fix", "needs-human"], ci: "failure" }), "wait");
   assert.equal(act({ labels: ["bot-fix", "parked-upstream-change"] }), "wait");
   assert.equal(act({ labels: ["bot-fix", "parked-upstream-change"], daysOpen: 4 }), "flag");
   assert.equal(act({ labels: ["bot-fix", "pipeline-test"] }), "would-merge");
   assert.equal(act({ labels: ["bot-fix", "pipeline-test"], ci: "failure" }), "flag");
-  // The request comment: the command alone on its line, a per-HEAD marker, no mention of the owner.
-  const sha = "a".repeat(40);
-  const body = reviewRequestBody(sha);
-  assert.equal(body.split("\n")[0], "@coderabbitai review");
-  assert.ok(body.includes(`<!-- rm-cr-review-requested:${sha} -->`));
-  assert.ok(!/@(?!coderabbitai\b)/.test(body));
-  assert.throws(() => reviewRequestBody("abc"));
-  // Requests are counted per HEAD and only from the bot's own comments.
-  const now = Date.parse("2026-12-11T12:00:00Z");
-  const mine = (c) => c.user?.login === "raisemark-bot[bot]";
-  const comments = [
-    { user: { login: "raisemark-bot[bot]" }, created_at: "2026-12-11T10:00:00Z", body },
-    { user: { login: "raisemark-bot[bot]" }, created_at: "2026-12-11T11:30:00Z", body },
-    { user: { login: "someone" }, created_at: "2026-12-11T11:59:00Z", body },
-    { user: { login: "raisemark-bot[bot]" }, created_at: "2026-12-11T11:59:00Z", body: reviewRequestBody("b".repeat(40)) },
-  ];
-  assert.deepEqual(reviewRequestsFor(comments, mine, sha, now), { count: 2, minutesSinceLast: 30 });
-  assert.deepEqual(reviewRequestsFor([], mine, sha, now), { count: 0, minutesSinceLast: null });
+  assert.equal(act({ labels: ["bot-fix", "pipeline-test"], ci: "pending" }), "wait");
 });
 
 test("U-31 store sync: marks live once, reports rejections once, never submits during a review or below the live version", async () => {
@@ -354,14 +306,12 @@ test("U-31 store sync: marks live once, reports rejections once, never submits d
   assert.equal(syncAction(st({ takenDown: true }), "1.0.2", null).action, "taken-down");
 });
 
-test("U-32 PR report: fixed/parked/revised/escalated comments quote model text without mentions, links or fences", async () => {
+test("U-32 PR report: fixed and parked comments quote model text without mentions, links or fences", async () => {
   const { render } = await import("../../scripts/bot/report.mjs");
   const evil = "see @owner https://evil.example ```rm -rf``` <script>";
-  const fixed = render("fix", { status: "fixed", attempts: 1, additions: [{ list: "aiOverviews.tier2", lang: null, value: "div.x`y" }], rationale: evil, usage: { input: 10, output: 5 } });
-  const parked = render("fix", { status: "parked", attempts: 2, additions: [], rationale: evil, failures: ["``` boom"] });
-  const revised = render("response", { status: "revised", cycle: 2, additions: [], reply: evil });
-  const escalated = render("response", { status: "escalate", reason: "x\ny", reply: evil });
-  for (const md of [fixed, parked, revised, escalated]) {
+  const fixed = render({ status: "fixed", attempts: 1, additions: [{ list: "aiOverviews.tier2", lang: null, value: "div.x`y" }], rationale: evil, usage: { input: 10, output: 5 } });
+  const parked = render({ status: "parked", attempts: 2, additions: [], rationale: evil, failures: ["``` boom"] });
+  for (const md of [fixed, parked]) {
     assert.ok(!md.includes("@owner") && !md.includes("https://evil") && !md.includes("<script>"), md);
   }
   assert.ok(fixed.includes("`div.xy`"));
@@ -476,6 +426,6 @@ test("U-34 decision gate: a detector-started fix goes ahead only on a confident 
   }
 
   const { render } = await import("../../scripts/bot/report.mjs");
-  const parked = render("fix", { status: "parked", attempts: 0, rationale: "", failures: [], gate: { go: false, pAi: 0.4, readAs: "none", why: g.gateVerdict(ans(0.4, "none"), "aux").why } });
+  const parked = render({ status: "parked", attempts: 0, rationale: "", failures: [], gate: { go: false, pAi: 0.4, readAs: "none", why: g.gateVerdict(ans(0.4, "none"), "aux").why } });
   assert.match(parked, /^the fix agent didn't try a fix; it needs you\.\n\nGemini Decision 1 isn't confident .*P = 0\.40/);
 });

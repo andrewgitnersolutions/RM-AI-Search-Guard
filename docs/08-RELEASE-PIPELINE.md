@@ -35,8 +35,8 @@ There is no human approval step. You get an email when an agent starts work and 
    - The detector's free-text note never reaches it.
    - Fixes you start yourself skip this step.
 4. **Propose selectors.** First, `scripts/bot/fix-agent.mjs` checks that the detector's probe sees the element as an AI feature (test B-22b). If it doesn't, no selector change could pass CI, so the case parks before any model call. Otherwise it asks **Gemini 4 Hydrogen on Vertex AI** (`gemini-4-hydrogen`, JSON-schema output) for at most 5 additions to `src/shared/google-dom.json`. The script validates them, writes the file, and runs the build plus every static and unit test, the bot browser tests and the detector probe tests (the browser tests `ci-gate` runs on bot cases). If they fail, it feeds the failure back once. It then marks the PR ready, or parks it (`parked-upstream-change` + `needs-human`) when the leak can't be fixed by data alone.
-5. **Review.** `ci-gate` runs on the PR. CodeRabbit doesn't review this repository on its own: open-source repositories under 10 stars need a request, and the free allowance is about one review an hour. So once `ci-gate` is green, the **bot-router** posts `@coderabbitai review` as the bot. If no review of that commit has finished an hour later (skipped or rate limited), it asks again, up to 6 times. If CodeRabbit posts actionable comments, the **bot-router** starts the **response-agent**. That agent revises the additions or escalates, for at most 3 cycles, and never resolves or dismisses review threads.
-6. **Merge.** The **bot-router** (on CI completion, on CodeRabbit reviews, and every 20 minutes) squash-merges into `staging` only when `ci-gate` is green **and** CodeRabbit has finished a clean review of the PR's current commit: a review with 0 actionable comments, or its check titled "Finished". A skipped or rate-limited CodeRabbit check never counts, even when it shows as passing. It never uses GitHub auto-merge. It flags the PR `needs-human` and emails you if CI fails, the PR stays a draft over 2 hours, CodeRabbit hasn't finished a review within 6 hours, or the 3 cycles run out. PRs labeled `pipeline-test` never merge; the router only says it *would* merge.
+5. **Check.** `ci-gate` runs on the PR. There is no CodeRabbit step for bot PRs: CodeRabbit won't review a PR opened by a bot account unless the bot has a CodeRabbit seat, and the owner's plan can't assign one. It refused both the bot's and the owner's `@coderabbitai review` (2026-12-12). The email you get when the agent opens the PR is your chance to stop it: add `needs-human` or close it.
+6. **Merge.** The **bot-router** (on CI completion and every 20 minutes) squash-merges into `staging` once `ci-gate` from GitHub Actions is green on the PR's current commit. It never uses GitHub auto-merge. It flags the PR `needs-human` and emails you if CI fails, CI hasn't finished within 6 hours, the PR stays a draft over 2 hours, or it stays parked over 3 days. PRs labeled `pipeline-test` never merge; the router only says it *would* merge.
 7. **Release.** Any `src/` change on `staging` starts **release**:
    - it merges `main` into `staging` and bumps the patch version above the latest release tag;
    - it builds and runs every test, promotes `dist/` and re-runs the tests (S-02b proves `dist/` came from `src/`);
@@ -82,7 +82,7 @@ Nothing in GitHub Actions looks at Google Search itself. Cloud servers get "unus
 
 ## 3. What a bot may change (D10)
 
-Only these, enforced by `scripts/bot/check-allowlist.mjs` in `ci-gate` and again before the response agent runs:
+Only these, enforced by `scripts/bot/check-allowlist.mjs` in `ci-gate`:
 
 - **Modify** `src/shared/google-dom.json`. Existing entries are frozen; bots append new ones only.
 - **Add** `tests/browser/fixtures/bot-*.html`: sanitized, ≤20 KB, no scripts, frames, handlers or `javascript:`.
@@ -114,7 +114,6 @@ Every email is a GitHub notification for an `@mention` of `NOTIFY_USER`. Keep *P
 | Detector finds something the bot can't fix | New `needs-human` issue | What it saw, on which test search |
 | Signal watcher sees a likely Chrome-side change | New `needs-human` issue | Source link and why it matters |
 | Agent finishes | PR comment | Entries added (or parked) and the model's reasoning, quoted |
-| Response agent revises or escalates | PR comment | New entries or why it stopped |
 | PR stuck or failed | PR comment + `needs-human` | Which rule fired |
 | Release submitted, dry run, queued or refused | Each shipped PR (or a closed issue if none) | Version and store result |
 | Store published it | Each shipped PR | "vX is live" |
@@ -131,7 +130,7 @@ Every email is a GitHub notification for an `@mention` of `NOTIFY_USER`. Keep *P
   - It first cancels a submission still in review (unless you untick `cancel_pending`).
   - It then restores `src/` and the bot fixtures and cases from that tag on `staging`. The release workflow ships them as the next, higher version, because the store never accepts a lower one.
 - **Human changes** still go through a PR to `main` with `dist/` promoted, as before. They ship with the next bot release, or right away from Actions → **release** → *Run workflow* with `dry_run` unticked.
-- **Rehearsal:** run **release** with `dry_run` ticked (the default). It builds, tests and zips, then only reads the store status. Or run **fix-agent** with `pipeline_test` ticked: the PR goes through review but never merges.
+- **Rehearsal:** run **release** with `dry_run` ticked (the default). It builds, tests and zips, then only reads the store status. Or run **fix-agent** with `pipeline_test` ticked: the PR goes through CI and the router but never merges.
 
 ## 7. Setup reference
 
@@ -144,7 +143,7 @@ Every email is a GitHub notification for an `@mention` of `NOTIFY_USER`. Keep *P
   - **Read and write:** Contents, Pull requests, Issues, Commit statuses, and Workflows. The release merges `main`'s workflow edits into `staging`, and GitHub refuses that push from an App without Workflows.
   - **Read:** Actions, Checks.
   - The App's client ID goes in the variable `BOT_APP_CLIENT_ID` and its private key in the secret `BOT_APP_PRIVATE_KEY`.
-- **CodeRabbit** (free for open source), installed on this repository. Leave **Autofix** off: it's a paid add-on, and the response agent does that job. CodeRabbit's docs say pull requests opened by a bot are reviewed only if the bot has a seat; if it skips the bot's PRs, give `raisemark-bot` a seat in CodeRabbit → Team Management.
+- **CodeRabbit** (free for open source) is optional and only reviews your own PRs: tick **Trigger review** in its comment (repositories under 10 stars get no automatic reviews). It isn't part of the bot pipeline, because it skips PRs opened by a bot account without a seat. Leave **Autofix** off; it's a paid add-on.
 - **Variables** (not secrets): `NOTIFY_USER`, `CWS_PUBLISH_ENABLED`, `CWS_ITEM_ID`, `CWS_PUBLISHER_ID`, `GEMINI_MODEL` (`gemini-4-hydrogen`), `VERTEX_LOCATION` (`global`), `GCP_PROJECT_ID`, `GCP_WIF_PROVIDER`, `GCP_SERVICE_ACCOUNT` (agents' Vertex account) and `GCP_PUBLISHER_SERVICE_ACCOUNT` (Chrome Web Store account).
 - **Secret `GEMINI_DECISIONS_API_KEY`:** a Gemini API key created in Google AI Studio for the owner's billing-enabled project. In the Cloud console, restrict it to the Generative Language API. Optional variable `DECISION_MODEL` (default `gemini-decision-1`).
 - **Optional signal sources:**

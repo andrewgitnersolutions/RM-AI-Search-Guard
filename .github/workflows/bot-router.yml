@@ -1,44 +1,27 @@
-# Bot router: merges a bot PR into staging when ci-gate is green and CodeRabbit has finished a
-# clean review of HEAD, asks CodeRabbit for that review (this repo gets no automatic reviews),
-# starts the response agent when CodeRabbit has actionable comments, and flags stuck PRs.
-# GitHub auto-merge is never used. Real work always runs from main (a CodeRabbit review only
-# dispatches this workflow), so a PR's own workflow files never run with the App key.
+# Bot router: merges a bot PR into staging once ci-gate is green on its latest commit, and flags
+# stuck PRs. There is no CodeRabbit step (it won't review bot-authored PRs; see
+# scripts/bot/router.mjs). GitHub auto-merge is never used. It runs only from main, so a PR's own
+# workflow files never run with the App key.
 name: bot-router
 on:
   workflow_run:
     workflows: [ci-gate]
     types: [completed]
-  pull_request_review:
-    types: [submitted]
   schedule:
     - cron: "*/20 * * * *"
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: bot-router-${{ github.event_name == 'pull_request_review' && github.event.pull_request.number || 'route' }}
+  group: bot-router
   cancel-in-progress: false
 jobs:
-  kick:
-    if: >-
-      github.event_name == 'pull_request_review' &&
-      github.event.review.user.login == 'coderabbitai[bot]' &&
-      startsWith(github.event.pull_request.head.ref, 'bot/') &&
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: write
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run bot-router.yml --repo "$GITHUB_REPOSITORY" --ref main
   route:
-    if: github.event_name != 'pull_request_review' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: write
     steps:
       - id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -54,9 +37,7 @@ jobs:
       - name: Route open bot PRs
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          DISPATCH_TOKEN: ${{ github.token }}
           # The router trusts its hidden markers only in comments this App posted.
           BOT_LOGIN: ${{ steps.app.outputs.app-slug }}[bot]
           NOTIFY_USER: ${{ vars.NOTIFY_USER }}
-          ROUTER_REF: main
         run: node scripts/bot/router.mjs
