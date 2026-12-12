@@ -129,7 +129,7 @@ jobs:
             echo "- Bot case: \`tests/browser/bot-cases/$ID.json\` (checked by B-20)"
             echo "- Run: $RUN_URL"
             echo
-            echo "The agent may only append entries to \`src/shared/google-dom.json\` (D10). It merges into \`staging\` on its own only if ci-gate is green and CodeRabbit has no actionable comments; then the release workflow publishes it."
+            echo "The agent may only append entries to \`src/shared/google-dom.json\` (D10). It merges into \`staging\` on its own once ci-gate is green (add \`needs-human\` or close the PR to stop it); then the release workflow publishes it."
             if [ "$PIPELINE_TEST" = "true" ]; then echo; echo "**Pipeline test:** labeled \`pipeline-test\`, so it never merges."; fi
           } > "$RUNNER_TEMP/body.md"
           url=$(gh pr create --repo "$GITHUB_REPOSITORY" --draft --base staging --head "bot/fix-$ID" \
@@ -157,7 +157,7 @@ jobs:
         run: |
           set -euo pipefail
           status=$(jq -r .status "$RUNNER_TEMP/result.json")
-          node scripts/bot/report.mjs fix "$RUNNER_TEMP/result.json" > "$RUNNER_TEMP/report.md"
+          node scripts/bot/report.mjs "$RUNNER_TEMP/result.json" > "$RUNNER_TEMP/report.md"
           if [ "$status" = "fixed" ]; then
             git add src/shared/google-dom.json
             git commit -m "bot: add google-dom entries for $ID"

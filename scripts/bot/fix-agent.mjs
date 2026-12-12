@@ -3,7 +3,8 @@
  * src/shared/google-dom.json so RaiseMark hides it, proven by a bot case (B-20).
  *   prepare: sanitize the pasted outerHTML into tests/browser/fixtures/bot-<id>.html and write
  *            tests/browser/bot-cases/<id>.json.
- *   fix:     for a detector-started case, first let Gemini Decision 1 confirm the element is an AI
+ *   fix:     park unless the detector's probe sees the element as an AI feature (B-22b). For a
+ *            detector-started case, then let Gemini Decision 1 confirm the element is an AI
  *            feature (decision-gate.mjs; no confident yes, no fix). Then ask the writing model for
  *            additions, apply them, run the gates; one retry with the failure fed back, then park.
  *            Writes a result JSON the workflow turns into commits and comments.
@@ -21,7 +22,7 @@ import { sanitizeSnippet } from "./sanitize-snippet.mjs";
 import { readGoogleDom } from "./validate-google-dom.mjs";
 import {
   LIST_GUIDE, ROOT, RULES, answerSchema, applyAdditions, callModel, describeLists, listsForSurface, parseFlags,
-  readCase, runGates, todayUtc, writeGoogleDom,
+  readCase, runGates, runProbeCheck, todayUtc, writeGoogleDom,
 } from "./agent-common.mjs";
 
 const SURFACE_NAMES = { overview: "AI Overview", aimode: "AI Mode entry point (tab, button or link)", aux: "auxiliary AI feature (Lens, Labs, follow-up box, AI-badged People Also Ask)" };
@@ -94,6 +95,14 @@ async function fix(f) {
     result.rationale = "The current selectors already hide this element; the PR adds it as a regression case.";
     return result;
   }
+  // The detector's probe must see the element as an AI feature (B-22b), or no selector change can
+  // pass ci-gate; stop before spending a model call.
+  const NOT_SEEN = "RaiseMark's detector doesn't see this element as an AI feature (test B-22b), so no google-dom.json change could pass CI. Paste the outerHTML of the visible AI element itself.";
+  if (/probe didn't find/.test(before.output)) {
+    result.failures.push(before.output);
+    result.rationale = NOT_SEEN;
+    return result;
+  }
   if (!/B-20|still visible|shows nothing/.test(before.output)) {
     result.failures.push(`Gates fail before any change (not this case):\n${before.output}`);
     result.rationale = "The gates already fail without any change, so the agent stopped.";
@@ -102,6 +111,13 @@ async function fix(f) {
   if (/shows nothing/.test(before.output)) {
     result.failures.push(before.output);
     result.rationale = "The sanitized fixture shows nothing on the mock page, so there is nothing to hide. Paste the outerHTML of the visible AI element.";
+    return result;
+  }
+  // The bot tests failed first, so runGates() never reached the probe tests.
+  const probe = runProbeCheck();
+  if (!probe.ok) {
+    result.failures.push(probe.output);
+    result.rationale = NOT_SEEN;
     return result;
   }
 

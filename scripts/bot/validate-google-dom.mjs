@@ -1,10 +1,10 @@
 /**
- * Deterministic rules for src/shared/google-dom.json, the only src/ file the fix and response
- * agents may change (D10). Every entry, old or new, must pass before a bot change can merge.
- * Runs in: Node (CI gate, fix/response agents, test U-26). No network.
+ * Deterministic rules for src/shared/google-dom.json, the only src/ file the fix agent may change
+ * (D10). Every entry, old or new, must pass before a bot change can merge.
+ * Runs in: Node (CI gate, fix agent, test U-26). No network.
  * Must never: be loosened by a bot PR (scripts/ is outside the bot allowlist), or accept
  * selectors that could hide core search UI. Chromium-side checks (parse + not over-broad) are B-19.
- * Shared with: scripts/bot/fix-agent.mjs, scripts/bot/response-agent.mjs, scripts/bot/check-allowlist.mjs.
+ * Shared with: scripts/bot/fix-agent.mjs, scripts/bot/check-allowlist.mjs.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
