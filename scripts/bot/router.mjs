@@ -1,16 +1,18 @@
 /**
- * Bot PR router: for each open bot-fix PR into staging, decide whether to merge it, flag it for the
- * owner, or wait. Runs on CI completion, a 20-minute schedule and manual dispatch (bot-router.yml).
+ * Bot PR router: for each open bot PR into staging (a fix agent PR, or the staging sync PR that
+ * copies main's pipeline files), decide whether to merge it, flag it for the owner, or wait. Runs on
+ * CI completion, a 20-minute schedule and manual dispatch (bot-router.yml).
  * There is no CodeRabbit step: CodeRabbit won't review a PR opened by a bot account that has no
  * CodeRabbit seat, and the owner's plan can't assign one (it refused both the bot's and the owner's
  * request, 2026-12-12). So a bot PR merges once ci-gate is green on its latest commit. The owner is
- * emailed when the fix agent opens the PR and can stop it with `needs-human` or by closing it.
+ * emailed when the fix agent opens the PR and can stop it with `needs-human` or by closing it. Sync
+ * PRs merge quietly: ci-gate has checked they bring only what is already on main.
  * Runs in: Node in GitHub Actions with the bot App token (merges by GITHUB_TOKEN wouldn't trigger
  * the release workflow). Network: GitHub API via gh only.
  * Must never: merge without a green ci-gate from GitHub Actions on HEAD; merge pipeline-test,
  * parked, draft or needs-human PRs; use GitHub auto-merge; act on comment text other than the
  * bot's own markers.
- * Shared with: scripts/bot/github.mjs, test U-30.
+ * Shared with: scripts/bot/github.mjs, sync-staging.yml (sync branch and label), test U-30.
  */
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +24,22 @@ const DRAFT_TIMEOUT_HOURS = 2;
 const PARKED_TIMEOUT_DAYS = 3;
 const FLAG_MARK = "rm-needs-human";
 const WOULD_MERGE_MARK = "rm-would-merge";
+export const SYNC_BRANCH = "sync/staging-from-main";
+
+/**
+ * Which kind of bot PR this is, if any. Pure, so U-30 can test it.
+ * @param {object} p - PR from the list API.
+ * @param {string} repoName - owner/name of this repository.
+ * @param {string} [botLogin] - The App's login; when set, a sync PR must be its own.
+ * @returns {"fix"|"sync"|null} null for every PR the router must leave alone (fail closed).
+ */
+export function kindOf(p, repoName, botLogin) {
+  if (p.head?.repo?.full_name !== repoName || p.base?.ref !== "staging") return null;
+  const labels = (p.labels ?? []).map((l) => l.name);
+  if (/^bot\/fix-/.test(p.head.ref) && labels.includes("bot-fix")) return "fix";
+  if (p.head.ref === SYNC_BRANCH && labels.includes("staging-sync") && (!botLogin || p.user?.login === botLogin)) return "sync";
+  return null;
+}
 
 /**
  * Decide what to do with one PR. Pure, so U-30 can test every branch.
@@ -95,12 +113,10 @@ function notify(pr, text, marker = "") {
  */
 export function routeAll() {
   const r = repo();
-  const prs = gh(`repos/${r}/pulls?state=open&base=staging&per_page=100`).filter(
-    (p) => /^bot\/fix-/.test(p.head.ref) && p.head.repo?.full_name === r && p.labels.some((l) => l.name === "bot-fix"),
-  );
   // Markers only count in the bot's own comments, so nobody else can suppress a notice. BOT_LOGIN
   // comes from the App token step; without it, fall back to any author.
   const botLogin = process.env.BOT_LOGIN;
+  const prs = gh(`repos/${r}/pulls?state=open&base=staging&per_page=100`).filter((p) => kindOf(p, r, botLogin));
   const mine = (c) => !botLogin || c.user?.login === botLogin;
   const log = [];
   for (const p of prs) {
@@ -109,7 +125,7 @@ export function routeAll() {
     log.push({ pr: p.number, sha: sha.slice(0, 7), ...d });
     if (d.action === "merge") {
       ghCli(["pr", "merge", String(p.number), "--repo", r, "--squash", "--delete-branch", "--match-head-commit", sha]);
-      notify(p.number, `merged into \`staging\` (${d.reason}). The release workflow builds, tests and publishes it next.`);
+      if (kindOf(p, r, botLogin) === "fix") notify(p.number, `merged into \`staging\` (${d.reason}). The release workflow builds, tests and publishes it next.`);
     } else if (d.action === "would-merge") {
       if (!comments.some((c) => mine(c) && (c.body ?? "").includes(`<!-- ${WOULD_MERGE_MARK}:${sha} -->`))) {
         notify(p.number, `pipeline test passed every gate on \`${sha.slice(0, 7)}\`. It would merge now; \`pipeline-test\` PRs never merge, so close it when you're done.`, `${WOULD_MERGE_MARK}:${sha}`);

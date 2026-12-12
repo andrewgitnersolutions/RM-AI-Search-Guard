@@ -1,13 +1,17 @@
-// U-26..U-29 (docs/07 §8): release-pipeline gates (D9, D10). Pure Node, no network, no git
-// writes; nothing here depends on build/.
+// U-26..U-35 (docs/07 §8): release-pipeline gates (D9, D10). Node only, no network; the only git
+// writes are U-35's, in a throwaway repository under the OS temp folder. Nothing here depends on
+// build/.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { checkChanges, googleDomProblems, parseRawDiff } from "../../scripts/bot/check-allowlist.mjs";
 import { GOOGLE_DOM_PATH, labelProblems, readGoogleDom, selectorProblems, validateGoogleDom } from "../../scripts/bot/validate-google-dom.mjs";
 import { applyAdditions, quoteForComment } from "../../scripts/bot/agent-common.mjs";
-import { decide } from "../../scripts/bot/router.mjs";
+import { decide, kindOf, SYNC_BRANCH } from "../../scripts/bot/router.mjs";
+import { apply as syncApply, drift as syncDrift, verify as syncVerify } from "../../scripts/bot/staging-sync.mjs";
 import { applyBump, compareVersions, FILES, nextPatch, parseVersion } from "../../scripts/release/bump-version.mjs";
 import { buildRequest, cancelPending, planPublish, publishRelease, summarize } from "../../scripts/release/cws.mjs";
 import { ROOT } from "../helpers/targets.mjs";
@@ -288,6 +292,17 @@ test("U-30 router: merges only on a green ci-gate on HEAD; waits or flags drafts
   assert.equal(act({ labels: ["bot-fix", "pipeline-test"] }), "would-merge");
   assert.equal(act({ labels: ["bot-fix", "pipeline-test"], ci: "failure" }), "flag");
   assert.equal(act({ labels: ["bot-fix", "pipeline-test"], ci: "pending" }), "wait");
+  // Which PRs the router touches at all: its own fix PRs and the bot's own sync PR, into staging.
+  const R = "o/r";
+  const pr = (ref, labels, o = {}) => ({ head: { ref, repo: { full_name: R } }, base: { ref: "staging" }, labels: labels.map((name) => ({ name })), user: { login: "bot[bot]" }, ...o });
+  assert.equal(kindOf(pr("bot/fix-overview-en-1", ["bot-fix"]), R, "bot[bot]"), "fix");
+  assert.equal(kindOf(pr(SYNC_BRANCH, ["staging-sync"]), R, "bot[bot]"), "sync");
+  assert.equal(kindOf(pr(SYNC_BRANCH, ["staging-sync"], { user: { login: "someone" } }), R, "bot[bot]"), null);
+  assert.equal(kindOf(pr(SYNC_BRANCH, []), R, "bot[bot]"), null);
+  assert.equal(kindOf(pr("sync/other", ["staging-sync"]), R, "bot[bot]"), null);
+  assert.equal(kindOf(pr("bot/fix-x", []), R, "bot[bot]"), null);
+  assert.equal(kindOf(pr("bot/fix-x", ["bot-fix"], { head: { ref: "bot/fix-x", repo: { full_name: "fork/r" } } }), R, "bot[bot]"), null);
+  assert.equal(kindOf(pr("bot/fix-x", ["bot-fix"], { base: { ref: "main" } }), R, "bot[bot]"), null);
 });
 
 test("U-31 store sync: marks live once, reports rejections once, never submits during a review or below the live version", async () => {
@@ -428,4 +443,76 @@ test("U-34 decision gate: a detector-started fix goes ahead only on a confident 
   const { render } = await import("../../scripts/bot/report.mjs");
   const parked = render({ status: "parked", attempts: 0, rationale: "", failures: [], gate: { go: false, pAi: 0.4, readAs: "none", why: g.gateVerdict(ans(0.4, "none"), "aux").why } });
   assert.match(parked, /^the fix agent didn't try a fix; it needs you\.\n\nGemini Decision 1 isn't confident .*P = 0\.40/);
+});
+
+test("U-35 staging sync: copies main's pipeline files (adds, edits, deletions), keeps src/, dist/ and bot files, and its PR check refuses anything else", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "rm-sync-"));
+  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  const put = (rel, text) => {
+    mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    writeFileSync(path.join(dir, rel), text);
+  };
+  const read = (rel) => readFileSync(path.join(dir, rel), "utf8");
+  try {
+    git("init", "-q", "-b", "main");
+    git("config", "user.name", "t");
+    git("config", "user.email", "t@example.invalid");
+    git("config", "commit.gpgsign", "false");
+    for (const rel of ["README.md", "scripts/a.mjs", "src/x.json", "dist/x.js", "tests/browser/fixtures/f.html", ".github/workflows/w.yml"]) put(rel, `${rel} v1\n`);
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+    git("branch", "staging");
+    // main: pipeline edits, an add, a delete, plus human src/ and dist/ changes that must wait for a release.
+    put("scripts/a.mjs", "a v2\n");
+    put("scripts/b.mjs", "b v1\n");
+    put("tests/browser/fixtures/f2.html", "f2\n");
+    put("src/x.json", "human src change\n");
+    put("dist/x.js", "human dist change\n");
+    git("rm", "-q", ".github/workflows/w.yml");
+    git("add", "-A");
+    git("commit", "-q", "-m", "main work");
+    git("update-ref", "refs/remotes/origin/main", "main");
+    // staging: unreleased bot work main doesn't have yet.
+    git("switch", "-q", "staging");
+    put("src/x.json", "bot entry\n");
+    put("tests/browser/fixtures/bot-1.html", "bot fixture\n");
+    put("tests/browser/bot-cases/1.json", "{}\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "bot fix");
+
+    assert.deepEqual(syncDrift("staging", "main", dir), [".github/workflows/w.yml", "scripts/a.mjs", "scripts/b.mjs", "tests/browser/fixtures/f2.html"]);
+    git("switch", "-q", "-c", "sync", "staging");
+    const r = syncApply("main", dir);
+    assert.equal(r.committed, true);
+    assert.equal(read("scripts/a.mjs"), "a v2\n");
+    assert.equal(read("scripts/b.mjs"), "b v1\n");
+    assert.equal(git("ls-files", ".github"), "");
+    assert.equal(read("src/x.json"), "bot entry\n");
+    assert.equal(read("dist/x.js"), "dist/x.js v1\n");
+    assert.equal(read("tests/browser/fixtures/bot-1.html"), "bot fixture\n");
+    assert.equal(read("tests/browser/bot-cases/1.json"), "{}\n");
+    assert.deepEqual(syncDrift("HEAD", "main", dir), []);
+    assert.equal(syncApply("main", dir).committed, false);
+    assert.deepEqual(syncVerify("staging", "HEAD", dir), []);
+
+    // A sync commit that also edits src/ is refused.
+    put("src/x.json", "smuggled\n");
+    git("commit", "-q", "-a", "--amend", "--no-edit");
+    assert.match(syncVerify("staging", "HEAD", dir).join("; "), /may not change src\/x\.json/);
+    // So is one that doesn't match main, one without the Main-Commit line, and a second commit.
+    git("reset", "-q", "--hard", "HEAD~1");
+    syncApply("main", dir);
+    put("scripts/a.mjs", "not main\n");
+    git("commit", "-q", "-a", "--amend", "--no-edit");
+    assert.match(syncVerify("staging", "HEAD", dir).join("; "), /differs from main .* in scripts\/a\.mjs/);
+    git("commit", "-q", "--amend", "-m", "no trailer");
+    assert.match(syncVerify("staging", "HEAD", dir).join("; "), /no "Main-Commit: <sha>" line/);
+    git("reset", "-q", "--hard", "HEAD~1");
+    syncApply("main", dir);
+    put("README.md", "extra\n");
+    git("commit", "-q", "-a", "-m", "second");
+    assert.match(syncVerify("staging", "HEAD", dir).join("; "), /exactly one commit/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

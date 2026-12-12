@@ -2,8 +2,9 @@
 # element; the agent opens a draft PR to staging (its @mention is the "agent started" email). For a
 # detector start, Gemini Decision 1 must first agree the element is an AI feature. Then Gemini on
 # Vertex AI proposes google-dom.json additions; the agent runs the gates and marks the PR ready, or
-# parks it for the owner. Only the owner's account can start it, only from main. The model's
-# output is data, never code.
+# parks it for the owner. Only the owner's account can start it, only from main. It runs staging's
+# scripts and tests, so it stops first if they are behind main's (scripts/bot/staging-sync.mjs).
+# The model's output is data, never code.
 name: fix-agent
 on:
   workflow_dispatch:
@@ -68,6 +69,17 @@ jobs:
         with:
           app-slug: ${{ steps.app.outputs.app-slug }}
           token: ${{ steps.app.outputs.token }}
+      - name: Stop if staging's pipeline files are behind main
+        run: |
+          set -euo pipefail
+          git fetch -q origin main
+          # main's copy of the check: staging's may be missing or stale, which is what it looks for.
+          # The runner's preinstalled Node runs it; the script uses built-ins only.
+          git show origin/main:scripts/bot/staging-sync.mjs > "$RUNNER_TEMP/staging-sync.mjs"
+          node "$RUNNER_TEMP/staging-sync.mjs" drift origin/staging origin/main || {
+            echo "::error::staging is behind main's pipeline code. The sync-staging PR brings it up to date within minutes; start the fix agent again after it merges."
+            exit 1
+          }
       - name: Only one unparked bot fix at a time
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}

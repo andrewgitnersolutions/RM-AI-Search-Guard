@@ -1,0 +1,79 @@
+# Staging sync: after every push to main, copy main's pipeline files (everything outside src/,
+# dist/ and the bots' fixtures and cases) to staging through one bot PR. ci-gate checks the PR only
+# brings what is already on main, and the router merges it once ci-gate is green. The fix agent and
+# CI on bot PRs run staging's code, so without this a pipeline change on main reached them only at
+# the next release. The PR never touches src/, so merging it never starts a release.
+# See scripts/bot/staging-sync.mjs.
+name: sync-staging
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sync-staging
+  cancel-in-progress: true
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      BRANCH: sync/staging-from-main
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: staging
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+      - uses: ./.github/actions/bot-identity
+        with:
+          app-slug: ${{ steps.app.outputs.app-slug }}
+          token: ${{ steps.app.outputs.token }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - id: apply
+        name: Copy main's pipeline files onto the sync branch
+        env:
+          MAIN_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch -q origin main
+          # main's copy of the script: staging's may be missing or stale, which is why this runs.
+          git show "$MAIN_SHA:scripts/bot/staging-sync.mjs" > "$RUNNER_TEMP/staging-sync.mjs"
+          git switch -q -C "$BRANCH" origin/staging
+          node "$RUNNER_TEMP/staging-sync.mjs" apply "$MAIN_SHA" | tee "$RUNNER_TEMP/apply.json"
+          echo "committed=$(jq -r .committed "$RUNNER_TEMP/apply.json")" >> "$GITHUB_OUTPUT"
+      - name: Open or update the sync PR, or close it when staging already matches
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          COMMITTED: ${{ steps.apply.outputs.committed }}
+          MAIN_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --base staging --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ "$COMMITTED" != "true" ]; then
+            if [ -n "$pr" ]; then
+              gh pr close "$pr" --repo "$GITHUB_REPOSITORY" --delete-branch --comment "Closing: staging's pipeline files already match main ${MAIN_SHA:0:7}."
+            fi
+            echo "staging's pipeline files already match main; nothing to sync."
+            exit 0
+          fi
+          # Only this workflow writes the sync branch, and each run rebuilds it from staging.
+          git push --force -q origin "HEAD:refs/heads/$BRANCH"
+          if [ -z "$pr" ]; then
+            gh label create staging-sync --repo "$GITHUB_REPOSITORY" --color BFD4F2 \
+              --description "Bot PR that copies main's pipeline files to staging" 2>/dev/null || true
+            body="Copies main's pipeline files (everything outside \`src/\`, \`dist/\` and the bots' fixtures and cases) to \`staging\`, as of the latest push to \`main\`, so the fix agent and CI on bot PRs run the current scripts and tests. ci-gate checks it brings only what is already on \`main\`; the router merges it once ci-gate is green. It never touches \`src/\`, so it never starts a release. Opened by \`sync-staging.yml\`; add \`needs-human\` or close it to stop it."
+            gh pr create --repo "$GITHUB_REPOSITORY" --base staging --head "$BRANCH" --label staging-sync \
+              --title "sync: bring staging's pipeline files up to main" --body "$body"
+          fi
