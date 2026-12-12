@@ -2,15 +2,14 @@
  * Shared pieces of the agents: the writing-model call (Gemini on Vertex AI), the closed-set
  * decision call (Gemini Decision 1), the JSON answer schema, applying additions to
  * google-dom.json, running the local gates, and making model text safe to post in a public PR.
- * Runs in: Node in GitHub Actions (fix-agent.yml, response-agent.yml, signal-watch.yml) or locally
+ * Runs in: Node in GitHub Actions (fix-agent.yml, signal-watch.yml) or locally
  * with mocks. Network: only the Vertex AI and Decisions API calls, and only when no mock is given.
  * Must never: let model output reach anything but google-dom.json entries and escaped PR text;
  * run model output as code; send student data (inputs are a sanitized fixture, public news items
  * and repo data only).
- * Shared with: scripts/bot/fix-agent.mjs, scripts/bot/response-agent.mjs,
- * scripts/bot/decision-gate.mjs, scripts/signals/watch.mjs.
+ * Shared with: scripts/bot/fix-agent.mjs, scripts/bot/decision-gate.mjs, scripts/signals/watch.mjs.
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -330,15 +329,6 @@ export function readCase(id) {
   if (!/^[a-z0-9][a-z0-9-]{0,59}$/.test(id)) throw new Error(`bad case id ${id}`);
   const c = JSON.parse(readFileSync(path.join(ROOT, "tests/browser/bot-cases", `${id}.json`), "utf8"));
   return { id, ...c, html: readFileSync(path.join(ROOT, "tests/browser/fixtures", c.fixture), "utf8") };
-}
-
-/**
- * Read google-dom.json as it is at a git ref.
- * @param {string} ref - Git ref.
- * @returns {object} Parsed data.
- */
-export function googleDomAt(ref) {
-  return JSON.parse(execFileSync("git", ["show", `${ref}:src/shared/google-dom.json`], { cwd: ROOT, encoding: "utf8" }));
 }
 
 /**

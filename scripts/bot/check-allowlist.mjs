@@ -3,7 +3,7 @@
  * add new sanitized fixtures (tests/browser/fixtures/bot-*.html) and bot cases
  * (tests/browser/bot-cases/*.json). Everything that gates a bot (tests, scripts, workflows,
  * known-failures, static-guard.css, the rest of src/) is outside its reach.
- * Runs in: Node in CI (ci-gate on bot/* branches) and inside the fix/response agents. Reads git
+ * Runs in: Node in CI (ci-gate on bot/* branches) and inside the fix agent. Reads git
  * through execFileSync only; no network.
  * Must never: accept a deletion, rename, mode change or edit of an existing entry.
  * Shared with: scripts/bot/validate-google-dom.mjs (shape + value rules), test U-27.

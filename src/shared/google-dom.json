@@ -1,5 +1,5 @@
 {
-  "$comment": "Bot-editable Google DOM data (D10, 2026-12-10). The only src/ file the fix and response agents may change, and only by adding entries (scripts/bot/check-allowlist.mjs). Validated by scripts/bot/validate-google-dom.mjs (test U-26) and in Chromium by B-19. Each entry's fragile note replaces the old // FRAGILE comment. Everything else in shared/selectors.ts (safety guard, leak detector, heading/text candidates, container ancestors, AI Mode hrefs, PAA cards) stays code-locked.",
+  "$comment": "Bot-editable Google DOM data (D10, 2026-12-10). The only src/ file the fix agent may change, and only by adding entries (scripts/bot/check-allowlist.mjs). Validated by scripts/bot/validate-google-dom.mjs (test U-26) and in Chromium by B-19. Each entry's fragile note replaces the old // FRAGILE comment. Everything else in shared/selectors.ts (safety guard, leak detector, heading/text candidates, container ancestors, AI Mode hrefs, PAA cards) stays code-locked.",
   "schemaVersion": 1,
   "aiOverviews": {
     "directSelectors": [
