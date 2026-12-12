@@ -13,7 +13,11 @@ import { applyBump, compareVersions, FILES, nextPatch, parseVersion } from "../.
 import { buildRequest, cancelPending, planPublish, publishRelease, summarize } from "../../scripts/release/cws.mjs";
 import { ROOT } from "../helpers/targets.mjs";
 
-const TODAY = "2026-12-10";
+// The real UTC date: these tests validate the committed google-dom.json, whose newest "last
+// verified" date is whenever someone (or the fix agent) last added an entry. A pinned date made
+// every entry added after it count as "in the future" and failed the bot's own gates.
+const TODAY = new Date().toISOString().slice(0, 10);
+const FUTURE = new Date(Date.parse(`${TODAY}T00:00:00Z`) + 30 * 8.64e7).toISOString().slice(0, 10);
 const BASE_TEXT = readFileSync(GOOGLE_DOM_PATH, "utf8");
 
 /** Copy of the committed google-dom.json with fn applied. */
@@ -61,7 +65,7 @@ test("U-26d shape: refuses new groups, lists, languages, extra entry keys, dupli
     edited((d) => { d.aiOverviews.tier2.push({ value: "#abc", fragile: NOTE, why: "x" }); }),
     edited((d) => { d.aiOverviews.tier2.push({ value: "#eKIzJc", fragile: NOTE }); }),
     edited((d) => { d.aiOverviews.tier2.push({ value: "#abc", fragile: "google-dom, last verified 2026-13-40: x y z" }); }),
-    edited((d) => { d.aiOverviews.tier2.push({ value: "#abc", fragile: "google-dom, last verified 2027-01-01: future" }); }),
+    edited((d) => { d.aiOverviews.tier2.push({ value: "#abc", fragile: `google-dom, last verified ${FUTURE}: future` }); }),
     edited((d) => { d.aiOverviews.tier2.push({ value: "#abc", fragile: "verified today" }); }),
     edited((d) => { d.schemaVersion = 2; }),
   ];
@@ -150,7 +154,7 @@ test("U-27d agent helpers: additions are limited to the surface's lists, deduped
   const ok = applyAdditions(base, [{ list: "aiOverviews.tier2", lang: "none", value: "div.newAio[data-x]", note: "new card <b>@x https://e.x" }], { surface: "overview", caseId: "c1", today: TODAY });
   assert.deepEqual(ok.problems, []);
   assert.equal(ok.added.length, 1);
-  assert.match(ok.added[0].fragile, /^google-dom, last verified 2026-12-10: new card bx \(bot case c1\)$/);
+  assert.equal(ok.added[0].fragile, `google-dom, last verified ${TODAY}: new card bx (bot case c1)`);
   assert.equal(base.aiOverviews.tier2.length + 1, ok.data.aiOverviews.tier2.length, "input must not be mutated");
   assert.notDeepEqual(applyAdditions(base, [{ list: "aiModeUi.tier2", lang: "none", value: "div.x", note: "n" }], { surface: "overview", caseId: "c1", today: TODAY }).problems, []);
   assert.notDeepEqual(applyAdditions(base, [{ list: "aiOverviews.tier2", lang: "none", value: "#eKIzJc", note: "dup" }], { surface: "overview", caseId: "c1", today: TODAY }).problems, []);
