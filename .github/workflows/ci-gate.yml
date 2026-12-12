@@ -1,6 +1,7 @@
 # ci-gate (D9/D10): the required status check on main and staging. Typecheck, build, static +
-# unit tests, browser tests (mock Google only), the google-dom.json validator, and, for bot/*
-# branches, the bot allowlist. Runs without secrets; fork PRs get a read-only token.
+# unit tests, browser tests (mock Google only), the google-dom.json validator, for bot/* branches
+# the bot allowlist, and for sync/* branches the check that a staging sync only brings main's
+# files. Runs without secrets; fork PRs get a read-only token.
 name: ci-gate
 on:
   pull_request:
@@ -34,6 +35,14 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/bot/check-allowlist.mjs "$BASE_SHA" "$HEAD_SHA"
+      - name: Staging sync check (sync/* branches only)
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'sync/')
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch -q --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          node scripts/bot/staging-sync.mjs verify "$BASE_SHA" "$HEAD_SHA"
       - run: node scripts/bot/validate-google-dom.mjs
       - run: npm run typecheck
       - run: npm run build
