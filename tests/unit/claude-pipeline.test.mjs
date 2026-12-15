@@ -1,5 +1,5 @@
 // U-36..U-38 (docs/07 §8, D12, D13): the Claude fix lane and the pre-store live check. Node only,
-// no network and no browser: the guard, the bridge, the candidate gate and the live-check verdict
+// no network and no browser: the guard, the bridge, the candidate gate and the one-click live check
 // are tested through their pure functions; U-36d runs the guard on a throwaway git repository
 // under the OS temp folder. Nothing here depends on build/.
 import assert from "node:assert/strict";
@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { checkClaudeChanges, checkClaudeRefs, classifyPath, guardCalls, safetyProblems, unknownHosts } from "../../scripts/bot/claude-guard.mjs";
 import { branchIssue, importMessage, isRetry, mirrorKind, outcomeOf, plainLine, prBody, sanitizeReport, upstreamOf, workIssueBody, workShaOf } from "../../scripts/bot/claude-bridge.mjs";
 import { candidateRun, isRetryRequest, latestStatus, releaseVersion, verifyCandidate, watchDecision } from "../../scripts/release/candidate.mjs";
-import { judgePage, shouldCheck, strongLabels, verdictOf } from "../../scripts/live-check/run.mjs";
+import { CHECK_URLS, dialogText, FAIL_REASONS, REASK_MINUTES, shouldCheck, statusFor } from "../../scripts/live-check/run.mjs";
 import { ROOT } from "../helpers/targets.mjs";
 
 /** Fake file access for checkClaudeChanges: added lines are head lines missing from base. */
@@ -124,7 +124,7 @@ test("U-37 bridge: mirrors only the bot's own alerts, keeps only primary-source 
   const bot = "rm-bot[bot]";
   const issue = (o) => ({ number: 30, title: "Chrome change may affect RaiseMark: Gemini skills", user: { login: bot }, labels: [{ name: "needs-human" }], state: "open", body: "", html_url: "https://github.com/o/r/issues/30", ...o });
   assert.equal(mirrorKind(issue({}), bot), "chrome-alert");
-  assert.equal(mirrorKind(issue({ title: "Live check blocked: v1.0.5" }), bot), "live-check-blocked");
+  assert.equal(mirrorKind(issue({ title: "Live check waiting: v1.0.5" }), bot), "live-check-blocked");
   assert.equal(mirrorKind(issue({ user: { login: "someone" } }), bot), null, "look-alike issues from others are ignored");
   assert.equal(mirrorKind(issue({ labels: [] }), bot), null);
   assert.equal(mirrorKind(issue({ pull_request: {} }), bot), null);
@@ -197,16 +197,20 @@ test("U-38a candidate gate: promotes only staging's head, a release commit whose
   assert.equal(candidateRun(statuses, bot, R), 77);
 });
 
-test("U-38b live-check watcher: one needs-human issue when the check fails, is inconclusive or hasn't finished in 30 minutes; retries only from the owner or the bridge", () => {
+test("U-38b live-check watcher: one needs-human issue when the check fails, is inconclusive or nobody has answered a day after the request; retries only from the owner or the bridge", () => {
   const now = Date.parse("2026-12-15T12:00:00Z");
   const at = (min) => new Date(now - min * 60_000).toISOString();
-  const d = (latest, o = {}) => watchDecision({ version: "1.0.5", onMain: false, latest, nowMs: now, openIssue: null, ...o });
+  const ago = (min) => now - min * 60_000;
+  const d = (latest, o = {}) => watchDecision({ version: "1.0.5", onMain: false, latest, requestedAtMs: ago(10), nowMs: now, openIssue: null, ...o });
   assert.equal(d({ state: "pending", created_at: at(10) }).action, "none");
-  assert.deepEqual([d({ state: "pending", created_at: at(31) }).action, d({ state: "pending", created_at: at(31) }).title], ["open", "Live check blocked: v1.0.5"]);
-  assert.equal(d({ state: "failure", created_at: at(1), description: "en: \"ai overview\" is visible" }).title, "Live check failed: v1.0.5");
-  assert.match(d({ state: "error", created_at: at(1), description: "Google showed a CAPTCHA" }).why, /never bypassed/);
+  assert.equal(d({ state: "pending", created_at: at(5) }, { requestedAtMs: ago(23 * 60) }).action, "none");
+  const late = d({ state: "pending", created_at: at(5) }, { requestedAtMs: ago(24 * 60) });
+  assert.deepEqual([late.action, late.title], ["open", "Live check waiting: v1.0.5"], "the Mac's hourly re-asks don't restart the day");
+  assert.equal(d({ state: "pending", created_at: at(5) }, { requestedAtMs: Number.NaN }).action, "none", "no request, no reminder");
+  assert.equal(d({ state: "failure", created_at: at(1), description: "v1.0.5: failed the owner's check: AI Overview visible" }).title, "Live check failed: v1.0.5");
+  assert.equal(d({ state: "error", created_at: at(1), description: "the check couldn't start" }).title, "Live check inconclusive: v1.0.5");
   assert.equal(d({ state: "success", created_at: at(1) }).action, "none");
-  assert.equal(d({ state: "failure", created_at: at(1) }, { openIssue: { number: 9 } }).action, "none", "one issue per blocked candidate");
+  assert.equal(d({ state: "failure", created_at: at(1) }, { openIssue: { number: 9 } }).action, "none", "one issue per held candidate");
   assert.equal(d({ state: "failure", created_at: at(1) }, { onMain: true }).action, "none");
   assert.equal(d(null).action, "none");
   assert.doesNotMatch(d({ state: "failure", created_at: at(1), description: "<b>@x</b> `y`" }).why, /[<>@`]/);
@@ -216,45 +220,33 @@ test("U-38b live-check watcher: one needs-human issue when the check fails, is i
   assert.equal(isRetryRequest({ user: { login: "x" }, body: "/retry <!-- rm-retry:12 -->" }, "o", bot), false);
 });
 
-test("U-38c live-check verdict: fails on a visible AI label, missing results or search box, over-hiding or a missed redirect; a CAPTCHA is inconclusive, never a pass; it checks only waiting candidates", () => {
-  const strong = strongLabels(JSON.parse(readFileSync(path.join(ROOT, "src/shared/google-dom.json"), "utf8")));
-  for (const l of ["ai overview", "visión general creada por ia", "ai mode", "modo ia"]) assert.ok(strong.has(l), l);
-  const good = { captcha: false, extension: { overviews: "1", aimode: "1", aux: "1" }, organicVisible: 8, searchBoxVisible: true, hiddenHoldingOrganic: 0, candidates: [] };
-  const page = (probe, o = {}) => judgePage({ name: "en, defaults", finalUrl: "https://www.google.com/search?q=x&udm=14", probe, expect: "results", ...o }, strong);
-  assert.equal(page(good).state, "pass");
-  assert.equal(page({ ...good, candidates: [{ text: "AI Overview", label: "" }] }).state, "fail");
-  assert.equal(page({ ...good, candidates: [{ text: "", label: "Modo IA" }] }).state, "fail");
-  const weak = page({ ...good, candidates: [{ text: "Gemini tips", label: "" }] });
-  assert.deepEqual([weak.state, weak.weak], ["pass", ["Gemini tips"]], "other AI words are reported, not failed");
-  assert.equal(page({ ...good, extension: { overviews: null } }).state, "fail");
-  assert.equal(page({ ...good, organicVisible: 2 }).state, "fail");
-  assert.equal(page({ ...good, searchBoxVisible: false }).state, "fail");
-  assert.equal(page({ ...good, hiddenHoldingOrganic: 1 }).state, "fail");
-  assert.equal(page({ ...good, captcha: true }).state, "inconclusive");
-  assert.equal(page(good, { finalUrl: "https://www.google.com/sorry/index?continue=x" }).state, "inconclusive");
-  assert.equal(page(good, { finalUrl: "https://consent.google.com/ml?continue=x" }).state, "inconclusive");
-  assert.equal(page(null).state, "inconclusive");
-  const redirect = (finalUrl) => judgePage({ name: "udm=50 redirect", finalUrl, probe: { captcha: false }, expect: "left-ai-mode" }, strong).state;
-  assert.equal(redirect("https://www.google.com/search?q=x&udm=14"), "pass");
-  assert.equal(redirect("https://www.google.com/search?q=x&udm=50"), "fail");
-  assert.equal(redirect("https://www.google.com/aimode?q=x"), "fail");
-
-  const pass = { name: "a", state: "pass", problems: [], weak: [] };
-  const fail = { name: "b", state: "fail", problems: ["b: \"ai mode\" is visible"], weak: [] };
-  const inc = { name: "c", state: "inconclusive", problems: ["Google showed a CAPTCHA or unusual-traffic page"], weak: [] };
-  assert.equal(verdictOf([pass, pass]).state, "success");
-  assert.equal(verdictOf([pass, fail, inc]).state, "failure");
-  assert.equal(verdictOf([pass, inc]).state, "error", "a CAPTCHA mid-check is never a pass");
-  assert.equal(verdictOf([]).state, "error");
-  assert.ok(verdictOf([fail, fail, fail, fail, fail, fail]).description.length <= 140);
-
+test("U-38c one-click live check: asks only about a waiting candidate (again an hour after Later), posts success only for Pass, and only fixed text reaches GitHub", () => {
   const owner = "o";
   const now = Date.parse("2026-12-15T12:00:00Z");
   const sc = (latest, message = "release: v1.0.5") => shouldCheck({ message, latest, owner, nowMs: now });
-  assert.equal(sc({ state: "pending", creator: { login: "bot[bot]" }, created_at: "2026-12-15T11:59:00Z" }), true);
-  assert.equal(sc({ state: "pending", creator: { login: "bot[bot]" }, created_at: "2026-12-15T11:59:00Z" }, "Merge main into staging"), false);
-  assert.equal(sc({ state: "pending", creator: { login: owner }, created_at: "2026-12-15T11:50:00Z" }), false, "our own check is still running");
-  assert.equal(sc({ state: "pending", creator: { login: owner }, created_at: "2026-12-15T11:00:00Z" }), true, "a crashed check runs again");
-  assert.equal(sc({ state: "success", creator: { login: owner }, created_at: "2026-12-15T11:00:00Z" }), false);
+  const at = (min) => new Date(now - min * 60_000).toISOString();
+  assert.equal(sc({ state: "pending", creator: { login: "bot[bot]" }, created_at: at(1) }), true);
+  assert.equal(sc({ state: "pending", creator: { login: "bot[bot]" }, created_at: at(1) }, "Merge main into staging"), false);
+  assert.equal(sc({ state: "pending", creator: { login: owner }, created_at: at(REASK_MINUTES - 1) }), false, "the owner was just asked");
+  assert.equal(sc({ state: "pending", creator: { login: owner }, created_at: at(REASK_MINUTES) }), true, "asks again an hour after Later");
+  assert.equal(sc({ state: "success", creator: { login: owner }, created_at: at(600) }), false);
+  assert.equal(sc({ state: "failure", creator: { login: owner }, created_at: at(600) }), false, "a failure waits for /retry");
   assert.equal(sc(null), false);
+
+  assert.deepEqual(statusFor("pass", "", "1.0.5"), { state: "success", description: "v1.0.5: passed the owner's check on the Mac (EN, ES, AI Mode links)" });
+  assert.deepEqual(statusFor("fail", "AI Overview visible", "1.0.5"), { state: "failure", description: "v1.0.5: failed the owner's check: AI Overview visible" });
+  assert.equal(statusFor("fail", "my student's name", "1.0.5").description, "v1.0.5: failed the owner's check: Something else", "free text never reaches the public status");
+  assert.equal(statusFor("later", "", "1.0.5"), null);
+  assert.equal(statusFor("anything", "", "1.0.5"), null);
+  for (const r of FAIL_REASONS) assert.ok(statusFor("fail", r, "65535.65535.65535").description.length <= 140, r);
+
+  assert.equal(CHECK_URLS.length, 4);
+  for (const { url } of CHECK_URLS) {
+    const u = new URL(url);
+    assert.equal(u.hostname, "www.google.com");
+    assert.ok(["how do volcanoes form", "cómo se forman los volcanes"].includes(u.searchParams.get("q")), url);
+  }
+  assert.ok(CHECK_URLS.some((u) => new URL(u.url).searchParams.get("udm") === "50"));
+  assert.ok(CHECK_URLS.some((u) => new URL(u.url).pathname === "/aimode"));
+  assert.match(dialogText("1.0.5"), /v1\.0\.5[\s\S]*CAPTCHA, solve it there yourself/);
 });

@@ -41,7 +41,7 @@ Selector updates for Google markup changes go through an automated, test-gated p
 
 Changes to Chrome itself, such as new built-in AI features or policies, can need code or admin guidance rather than selector data. For those, an AI coding assistant researches official Chrome and Google sources and proposes a change. An independent automated audit checks it, and a maintainer must approve it before it merges.
 
-Before any release goes to the Chrome Web Store, it is loaded in a separate test browser on a maintainer's computer and checked on fixed English and Spanish test searches. The Organic Results Safety Guard, the permissions and all extension code stay human-reviewed. Each release on GitHub carries the exact zip sent to the store and its SHA-256 checksum. Chrome installs updates automatically, so districts don't need to do anything.
+Before any release goes to the Chrome Web Store, it is loaded in a separate test browser on a maintainer's computer, and the maintainer checks it on fixed English and Spanish test searches. The Organic Results Safety Guard, the permissions and all extension code stay human-reviewed. Each release on GitHub carries the exact zip sent to the store and its SHA-256 checksum. Chrome installs updates automatically, so districts don't need to do anything.
 
 ---
 

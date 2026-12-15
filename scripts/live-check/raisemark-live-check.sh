@@ -1,11 +1,12 @@
 #!/bin/bash
 # RaiseMark live check runner (D13). launchd starts this every 10 minutes and after the Mac
 # wakes (com.raisemark.live-check.plist). It keeps a copy of main's scripts, never staging's or a
-# candidate's, and runs `node scripts/live-check/run.mjs poll` from it, which checks a waiting
-# release candidate on live Google and posts the result to GitHub.
+# candidate's, and runs `node scripts/live-check/run.mjs poll` from it. When a release candidate
+# is waiting, that opens a test window with it loaded and asks the owner Pass / Fail / Later,
+# then posts the answer to GitHub.
 # Runs in: bash on the owner's Mac, as the owner, from ~/Library/Application Support/RaiseMark Live Check
 # (install.sh copies it there from main). Network: github.com (public clone, API with the token)
-# and, through run.mjs, www.google.com in a separate test browser.
+# and, through run.mjs, a separate test browser window the owner looks at.
 # Must never: print the token, run code from any branch but main, or run two checks at once.
 # Shared with: scripts/live-check/run.mjs, scripts/live-check/install.sh, docs/08 §11.
 set -euo pipefail
@@ -19,10 +20,11 @@ exec >> "$LOG" 2>&1
 if [ "$(wc -l < "$LOG")" -gt 2000 ]; then tail -n 1000 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"; fi
 stamp() { date '+%Y-%m-%d %H:%M'; }
 
-# One check at a time: a long check must not overlap the next tick.
+# One check at a time: the owner's dialog stays up to 55 minutes, longer than a tick. A lock
+# older than 2 hours is from a run that died.
 LOCK="$HOME_DIR/.lock"
 if ! mkdir "$LOCK" 2>/dev/null; then
-  if [ -n "$(find "$LOCK" -maxdepth 0 -mmin +60 2>/dev/null)" ]; then rm -rf "$LOCK"; mkdir "$LOCK"; else exit 0; fi
+  if [ -n "$(find "$LOCK" -maxdepth 0 -mmin +120 2>/dev/null)" ]; then rm -rf "$LOCK"; mkdir "$LOCK"; else exit 0; fi
 fi
 trap 'rm -rf "$LOCK"' EXIT
 
@@ -52,6 +54,6 @@ else
   echo "$(stamp) $out"
 fi
 case "$out" in
-  failure:*|error:*|"live check:"*)
+  error:*|"live check:"*)
     osascript -e "display notification \"$(printf '%s' "${out:0:120}" | tr -d '"\\')\" with title \"RaiseMark live check\"" > /dev/null 2>&1 || true ;;
 esac

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- RaiseMark live check (D13): runs the live-check runner every 10 minutes and once after the
      Mac wakes or logs in. install.sh fills in __HOME__ and __PATH__ and loads it as a LaunchAgent
-     (the owner's GUI session, so the test browser can open a window). -->
+     (the owner's GUI session, so the test window and the Pass/Fail dialog can show). -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -21,8 +21,10 @@
   <integer>600</integer>
   <key>RunAtLoad</key>
   <true/>
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
   <key>ProcessType</key>
-  <string>Background</string>
+  <string>Interactive</string>
   <key>StandardOutPath</key>
   <string>/dev/null</string>
   <key>StandardErrorPath</key>

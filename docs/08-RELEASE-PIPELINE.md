@@ -46,7 +46,7 @@ Selector fixes need no approval step: you get an email when an agent starts work
    - it commits `release: vX.Y.Z` and zips `dist/` **once**, recording a SHA-256, as the run's `release-zip` artifact;
    - it pushes that commit to **`staging` only** and sets the commit status `raisemark/staging-live-check` to *pending*, linked to the run.
 8. **Live check, promote and publish** (D13, §11).
-   - Your Mac's live check loads that zip in a separate test browser and checks it on real Google. It posts *success*, *failure* or *error* (inconclusive).
+   - Your Mac opens that zip in a separate test window on four fixed searches and asks you **Pass / Fail / Later**. Your answer is posted as the status (*success* or *failure*; *error* if the check couldn't start).
    - On *success* from your account, **release-promote** checks that the commit is still `staging`'s head, came from a green release run, and has a green `ci-gate`.
    - It then checks the zip against its SHA-256, and in one atomic push fast-forwards `main` and adds the tag. It creates the GitHub Release with the zip and checksum.
    - In the `production` environment, the same zip goes to the **Chrome Web Store API v2** (`fetchStatus` → `upload` → `publish`, `DEFAULT_PUBLISH`).
@@ -118,7 +118,7 @@ Bot-added selectors hide through the JavaScript sweep, not `static-guard.css`. A
 - The signal watcher reads only public web pages and, if you set them up, your own Google Alerts feeds (it never logs their URLs) and Tavily searches with fixed query text.
 - The model sees only the sanitized fixture, the current `google-dom.json` and the rules. It never sees a student, a device, a URL with a query, or any district data. The extension itself is unchanged: it still sends nothing anywhere (`PRIVACY.md`).
 - **Claude fix sessions** (§10) read this public repository and public primary sources only. They have no connectors, so no email, calendar or files, and they can't reach student or district data.
-- **The live check** (§11) runs two fixed synthetic searches on the owner's Mac, in a separate test profile. Its screenshots stay on the Mac; only pass/fail text goes to GitHub.
+- **The live check** (§11) opens four fixed synthetic searches in a separate test profile on the owner's Mac, for the owner to look at. Only *Pass* or one reason from a fixed list goes to GitHub, never free text.
 - Writing-model calls go from GitHub Actions to Vertex AI in the owner's Google Cloud project, through keyless Workload Identity Federation. **Gemini Decision 1 is only on the Gemini Developer API for now** (Google lists Google Cloud support as "coming soon"), so its calls use an API key from the same project, stored as the secret `GEMINI_DECISIONS_API_KEY`. It sees only public news items and the sanitized fixture. With a paid-tier key (billing on), Google doesn't use the inputs to improve its products.
 
 ## 5. The emails you get
@@ -137,7 +137,8 @@ Every email is a GitHub notification for an `@mention` of `NOTIFY_USER`. Keep *P
 | Rejected or taken down | New `needs-human` issue | Check the store email and dashboard |
 | Release blocked | New `needs-human` issue | Run link; nothing was published |
 | Release candidate built | Each PR it carries | "vX is on `staging`, waiting for the live check" |
-| Live check failed, inconclusive, or not finished within 30 minutes | New `needs-human` issue "Live check …: vX" (and a message in the Claude chat when the bridge is on) | What failed; comment `/retry` or reply "retry" in the chat |
+| Release candidate ready to check | Mac notification, test window and a Pass / Fail / Later dialog | Look at the 4 tabs and click; *Later* asks again in an hour |
+| You clicked Fail, the check couldn't start, or nobody answered within 24 hours of the request | New `needs-human` issue "Live check failed / inconclusive / waiting: vX" (and a message in the Claude chat when the bridge is on) | What happened; comment `/retry` or reply "retry" in the chat |
 | Claude session started on a Chrome alert | Comment on the alert issue | It's researching |
 | Claude session finished | Comment on the alert issue | Its report: no change needed (alert closed), needs you, or a fix PR coming |
 | Claude fix PR opened or updated | New PR to `main` (bot) | The report, guard results; approve to merge |
@@ -271,30 +272,31 @@ When a session finds no impact, the bridge posts its report on the alert and clo
 
 ## 11. Pre-store live check on the owner's Mac (D13)
 
-Every release candidate, from a bot, a Claude fix or a person, waits on `staging` until your Mac checks it on real Google.
+Every release candidate, from a bot, a Claude fix or a person, waits on `staging` until you check it on real Google. It's one click, about a minute per release.
 
-- **What runs:** `scripts/live-check/raisemark-live-check.sh`, started by launchd every 10 minutes and after the Mac wakes. It keeps a copy of `main`'s scripts (never a candidate's) in `~/Library/Application Support/RaiseMark Live Check`. It runs `scripts/live-check/run.mjs poll`, which:
-  1. checks the commit status; there is nothing to do unless `staging`'s head is a release candidate with a pending `raisemark/staging-live-check`;
-  2. downloads that candidate's zip from its release run and checks the SHA-256 and version;
-  3. loads it unpacked into a **separate Chromium profile**, never your own Chrome, in a visible window;
-  4. runs "how do volcanoes form" and "cómo se forman los volcanes" with strict defaults, and again with Web-only search off (where AI Overviews appear), plus the `udm=50` and `/aimode` redirects.
-- **It fails when any of these happens:**
-  - RaiseMark isn't running;
-  - fewer than 3 organic results or no search box are visible;
-  - RaiseMark hid something holding organic results;
-  - an AI Overview or AI Mode label from `google-dom.json` is visible;
-  - a redirect leaves you in AI Mode.
-
-  A CAPTCHA, unusual-traffic or consent page is **inconclusive** and is never bypassed.
-- **Results:** it posts *success*, *failure* or *error* as your account. Screenshots of failures stay on the Mac, in `report/`.
-- **When it doesn't pass:** the router's watcher opens one `needs-human` issue "Live check failed / inconclusive / blocked: vX" as soon as a check fails, or when none has finished 30 minutes after it was requested (the Mac was asleep). With the bridge on, the issue is mirrored to the work repo and the Claude routine tells you in the Claude chat. Wake the Mac, then comment `/retry` on the issue or reply "retry" in the chat.
+- **What runs:** `scripts/live-check/raisemark-live-check.sh`, started by launchd every 10 minutes and after the Mac wakes. It keeps a copy of `main`'s scripts (never a candidate's) in `~/Library/Application Support/RaiseMark Live Check`. It runs `scripts/live-check/run.mjs poll`, which does nothing unless `staging`'s head is a release candidate with a pending `raisemark/staging-live-check`. When one is waiting, it:
+  1. downloads that candidate's zip from its release run and checks its SHA-256 and version;
+  2. sets the test profile's local RaiseMark settings to Web-only search **off**, the setting where AI Overviews appear. It does this in a short headless start with every web request blocked, so it never touches Google;
+  3. opens an ordinary Chromium window on that separate profile, never your own Chrome, with the candidate loaded and four tabs:
+     - "how do volcanoes form" (English);
+     - "cómo se forman los volcanes" (Spanish);
+     - an AI Mode `udm=50` link;
+     - an `/aimode` link;
+  4. shows a notification and a **Pass / Fail / Later** dialog. Pass only if:
+     - no AI Overview or AI Mode button is visible;
+     - normal results and the search box are there;
+     - both AI Mode links land on normal results.
+- **Your answer:**
+  - **Pass** posts *success* under your account, and **release-promote** ships the candidate.
+  - **Fail** asks for a reason from a fixed list and posts *failure*: the candidate stays held, and you get an email.
+  - **Later**, or no answer within 55 minutes, closes the window and asks again an hour later.
+- **CAPTCHAs:** if Google shows one in the window, solve it yourself, as in any browser. Nothing automated drives Google or gets past a CAPTCHA (AGENTS.md).
+  - An automated check was tried first (2026-12-15). Google answered its first search with an "unusual traffic" CAPTCHA, so it was replaced by this one-click check.
+- **Reminders:** the router's watcher opens one `needs-human` issue as soon as you click Fail or the check can't start. It also opens one when nobody has answered 24 hours after the check was requested (the Mac's hourly re-asks don't reset that clock). With the bridge on, the issue is mirrored to the work repo and the Claude routine tells you in the Claude chat. Comment `/retry` on the issue, or reply "retry" in the chat, to be asked again.
 
 **Setup (once):**
 1. Create a fine-grained personal access token. It applies to this repository only. It needs **Commit statuses: read and write**, **Contents: read** and **Actions: read**, and it expires in 1 year.
 2. Store it in your login Keychain as a password item named `raisemark-live-check`. Use Keychain Access → File → New Password Item, so the token is never typed into a terminal.
 3. From a clone of this repository, run `scripts/live-check/install.sh`. It copies `main`'s runner and loads the LaunchAgent `com.raisemark.live-check`.
-4. Run it once by hand to see the window open: `bash ~/Library/Application\ Support/RaiseMark\ Live\ Check/raisemark-live-check.sh`. The log is `live-check.log` in the same folder.
 
-To check a local build without posting anything: `node scripts/live-check/run.mjs local build`.
-
-**Open issue (2026-12-15).** The first local run hit Google's "unusual traffic" CAPTCHA on its first search. The automated test browser was flagged at once, and the check correctly reported INCONCLUSIVE without trying to get past it. If that keeps happening, every candidate is held. Making the browser hide that it is automated would be evading Google's bot detection, which AGENTS.md forbids. So how the check runs is an open owner decision (`docs/07` §8). Until it is settled, use `/retry` or the emergency skip.
+To try the window and dialog on a local build without posting anything: `node scripts/live-check/run.mjs local build`. The log is `live-check.log` in the folder above.

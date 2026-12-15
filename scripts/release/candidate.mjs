@@ -1,14 +1,14 @@
 /**
  * Release candidates (D13): the release workflow pushes a "release: vX" commit to staging and
  * marks it with a pending raisemark/staging-live-check status that points at its run (whose
- * release-zip artifact is the candidate). The owner's Mac runs the live check on that zip and
- * posts success, failure or error. Two commands use that state:
+ * release-zip artifact is the candidate). The owner's Mac opens that zip in a test window, asks
+ * the owner Pass / Fail / Later, and posts success, failure or error. Two commands use that state:
  * - verify (release-promote.yml): may this commit go to main and the store? Only staging's
  *   head, only after a success posted by the owner's account (the Mac's token), only from a
  *   finished, green release run, and only if main can fast-forward to it.
  * - watch (bot-router.yml): emails the owner, through a needs-human issue, the moment a check
- *   fails or is inconclusive, or when none has finished 30 minutes after it was requested; a
- *   "/retry" from the owner (or relayed by the Claude bridge) requests the check again.
+ *   fails or is inconclusive, or when nobody has answered 24 hours after the check was requested;
+ *   a "/retry" from the owner (or relayed by the Claude bridge) requests the check again.
  * Runs in: Node in GitHub Actions with the bot App token. Network: GitHub API via gh only.
  * Must never: treat a status from anyone but the owner as a pass, promote anything but
  * staging's head, or reopen an issue the owner closed (one issue per blocked request).
@@ -20,7 +20,8 @@ import { fileURLToPath } from "node:url";
 import { gh, repo } from "../bot/github.mjs";
 
 export const CONTEXT = "raisemark/staging-live-check";
-export const WAIT_MINUTES = 30;
+/** A person answers the check, so the reminder waits a day from the request (not from re-asks). */
+export const WAIT_MINUTES = 24 * 60;
 const RELEASE_RE = /^release: v(\d+\.\d+\.\d+(?:\.\d+)?)$/;
 const RUN_RE = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/(\d+)$/;
 
@@ -83,8 +84,10 @@ export function verifyCandidate(c) {
 
 /**
  * What the watcher should do about staging's head. Pure, so U-38 can test it.
- * @param {{ version: string|null, onMain: boolean, latest: object|null, nowMs: number,
- *   openIssue: object|null }} s - openIssue: an open "Live check …: vX" issue, if any.
+ * @param {{ version: string|null, onMain: boolean, latest: object|null, requestedAtMs: number,
+ *   nowMs: number, openIssue: object|null }} s - requestedAtMs: when the bot last asked for the
+ *   check (the Mac's hourly re-asks don't restart the clock); openIssue: an open "Live check …:
+ *   vX" issue, if any.
  * @returns {{ action: "none"|"open", title?: string, why?: string }}
  */
 export function watchDecision(s) {
@@ -92,9 +95,9 @@ export function watchDecision(s) {
   const v = `v${s.version}`;
   const desc = String(s.latest.description ?? "").replace(/[^\p{L}\p{N} .,:;()'%/-]/gu, " ").slice(0, 140);
   if (s.latest.state === "failure") return { action: "open", title: `Live check failed: ${v}`, why: `the live check on your Mac failed: ${desc || "no details"}` };
-  if (s.latest.state === "error") return { action: "open", title: `Live check inconclusive: ${v}`, why: `the live check couldn't finish: ${desc || "no details"}. A CAPTCHA is never bypassed` };
-  if (s.latest.state === "pending" && s.nowMs - Date.parse(s.latest.created_at) >= WAIT_MINUTES * 60_000) {
-    return { action: "open", title: `Live check blocked: ${v}`, why: `no live check has finished ${WAIT_MINUTES} minutes after it was requested. Is your Mac awake, online and running the live-check job (docs/08 §11)?` };
+  if (s.latest.state === "error") return { action: "open", title: `Live check inconclusive: ${v}`, why: `the live check couldn't run: ${desc || "no details"}` };
+  if (s.latest.state === "pending" && Number.isFinite(s.requestedAtMs) && s.nowMs - s.requestedAtMs >= WAIT_MINUTES * 60_000) {
+    return { action: "open", title: `Live check waiting: ${v}`, why: `nobody has answered the live check on your Mac in the ${WAIT_MINUTES / 60} hours since it was requested. Wake the Mac and answer the Pass / Fail dialog (it asks again every hour), or check that the live-check job is installed (docs/08 §11)` };
   }
   return { action: "none" };
 }
@@ -203,12 +206,13 @@ export function watchCommand(o) {
     const fields = { state: "pending", context: CONTEXT, description: `v${version}: retry requested; waiting for the owner's Mac` };
     if (pending?.target_url) fields.target_url = pending.target_url;
     gh(`repos/${r}/statuses/${sha}`, { method: "POST", fields });
-    gh(`repos/${r}/issues/${issue.number}/comments`, { method: "POST", fields: { body: "Retry queued. The Mac runs the live check at its next poll (every 10 minutes while it's awake). If it's blocked again, a new issue opens." } });
+    gh(`repos/${r}/issues/${issue.number}/comments`, { method: "POST", fields: { body: "Retry queued. Your Mac opens the test window and the Pass / Fail dialog at its next poll (every 10 minutes while it's awake). If nobody answers within a day, a new issue opens." } });
     gh(`repos/${r}/issues/${issue.number}`, { method: "PATCH", fields: { state: "closed" } });
     log.push(`retry requested on #${issue.number}`);
     return log;
   }
-  const d = watchDecision({ version, onMain, latest, nowMs: o.nowMs, openIssue: open[0] ?? null });
+  const request = [...f.statuses].filter((s) => s.context === CONTEXT && s.state === "pending" && s.creator?.login === o.botLogin).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+  const d = watchDecision({ version, onMain, latest, requestedAtMs: Date.parse(request?.created_at ?? ""), nowMs: o.nowMs, openIssue: open[0] ?? null });
   if (d.action === "open") {
     const mention = /^[A-Za-z0-9-]{1,39}$/.test(o.owner) ? `@${o.owner} ` : "";
     gh(`repos/${r}/issues`, {
