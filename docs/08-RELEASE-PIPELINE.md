@@ -275,7 +275,7 @@ When a session finds no impact, the bridge posts its report on the alert and clo
 Every release candidate, from a bot, a Claude fix or a person, waits on `staging` until you check it on real Google. It's one click, about a minute per release.
 
 - **What runs:** `scripts/live-check/raisemark-live-check.sh`, started by launchd every 10 minutes and after the Mac wakes. It keeps a copy of `main`'s scripts (never a candidate's) in `~/Library/Application Support/RaiseMark Live Check`. It runs `scripts/live-check/run.mjs poll`, which does nothing unless `staging`'s head is a release candidate with a pending `raisemark/staging-live-check`. When one is waiting, it:
-  1. downloads that candidate's zip from its release run and checks its SHA-256 and version;
+  1. downloads that candidate's zip and checks its SHA-256 and version. It takes the zip from the release run the RaiseMark Bot linked to the candidate, found exactly as **release-promote** finds it, so you always test the run that would ship;
   2. sets the test profile's local RaiseMark settings to Web-only search **off**, the setting where AI Overviews appear. It does this in a short headless start with every web request blocked, so it never touches Google;
   3. opens an ordinary Chromium window on that separate profile, never your own Chrome, with the candidate loaded and four tabs:
      - "how do volcanoes form" (English);
@@ -287,7 +287,7 @@ Every release candidate, from a bot, a Claude fix or a person, waits on `staging
      - normal results and the search box are there;
      - both AI Mode links land on normal results.
 - **Your answer:**
-  - **Pass** posts *success* under your account, and **release-promote** ships the candidate.
+  - **Pass** posts *success* under your account, linked to the release run you tested. **release-promote** then ships that run's zip, and refuses if your Pass names any other run or none.
   - **Fail** asks for a reason from a fixed list and posts *failure*: the candidate stays held, and you get an email.
   - **Later**, or no answer within 55 minutes, closes the window and asks again an hour later.
 - **CAPTCHAs:** if Google shows one in the window, solve it yourself, as in any browser. Nothing automated drives Google or gets past a CAPTCHA (AGENTS.md).

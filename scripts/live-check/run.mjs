@@ -20,7 +20,8 @@
  * anywhere (only a fixed reason from FAIL_REASONS goes to GitHub); solve, bypass or automate
  * past a Google CAPTCHA (the owner may solve one in the window themself); search anything but
  * CHECK_URLS.
- * Shared with: scripts/release/candidate.mjs (status context and the run link), test U-38c.
+ * Shared with: scripts/release/candidate.mjs (status context, and candidateRun: the Mac tests the
+ * same run the promote step ships, and its Pass links that run), test U-38c.
  */
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
@@ -28,6 +29,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { candidateRun } from "../release/candidate.mjs";
 
 export const CONTEXT = "raisemark/staging-live-check";
 const API = "https://api.github.com";
@@ -64,6 +66,19 @@ export function shouldCheck(s) {
   // Our own "waiting for the owner" status: ask again only after REASK_MINUTES.
   if (l.creator?.login === s.owner) return s.nowMs - Date.parse(l.created_at) >= REASK_MINUTES * 60_000;
   return true;
+}
+
+/**
+ * The release run to test: found exactly as the promote step finds it (the newest pending status
+ * the RaiseMark Bot posted), so the owner never passes one run while another ships.
+ * @param {object[]} statuses - The candidate's statuses.
+ * @param {string} botLogin
+ * @param {string} repo
+ * @returns {string|null} The run's URL, or null (fail closed) if the bot linked none.
+ */
+export function testedRunLink(statuses, botLogin, repo) {
+  const id = candidateRun(statuses, botLogin, repo);
+  return id ? `https://github.com/${repo}/actions/runs/${id}` : null;
 }
 
 /**
@@ -281,6 +296,7 @@ async function post(repo, sha, state, description, targetUrl) {
 export async function poll() {
   const repo = process.env.RM_REPO || "andrewgitnersolutions/RM-AI-Search-Guard";
   const owner = process.env.RM_OWNER || repo.split("/")[0];
+  const botLogin = process.env.RM_BOT_LOGIN || "raisemark-bot[bot]";
   const work = process.env.RM_LIVE_CHECK_HOME || path.join(os.homedir(), "Library", "Application Support", "RaiseMark Live Check");
   if (!process.env.RM_LIVE_CHECK_TOKEN) throw new Error("RM_LIVE_CHECK_TOKEN is not set");
   const sha = (await api(`repos/${repo}/branches/staging`)).commit.sha;
@@ -289,7 +305,7 @@ export async function poll() {
   const mine = statuses.filter((s) => s.context === CONTEXT).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
   if (!shouldCheck({ message, latest: mine[0] ?? null, owner, nowMs: Date.now() })) return `nothing to check (${sha.slice(0, 7)})`;
   const version = message.split("\n")[0].slice("release: v".length);
-  const link = mine.find((s) => s.state === "pending" && s.creator?.login !== owner && RUN_RE.exec(s.target_url ?? "")?.[1] === repo)?.target_url;
+  const link = testedRunLink(statuses, botLogin, repo);
   if (!link) {
     await post(repo, sha, "error", "no release run is linked to this candidate", "");
     return "error: no run link";

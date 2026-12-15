@@ -4,15 +4,18 @@
  * release-zip artifact is the candidate). The owner's Mac opens that zip in a test window, asks
  * the owner Pass / Fail / Later, and posts success, failure or error. Two commands use that state:
  * - verify (release-promote.yml): may this commit go to main and the store? Only staging's
- *   head, only after a success posted by the owner's account (the Mac's token), only from a
- *   finished, green release run, and only if main can fast-forward to it.
+ *   head, only after a success posted by the owner's account (the Mac's token) that names the
+ *   very release run it would ship, only from a finished, green release run, and only if main can
+ *   fast-forward to it.
  * - watch (bot-router.yml): emails the owner, through a needs-human issue, the moment a check
  *   fails or is inconclusive, or when nobody has answered 24 hours after the check was requested;
  *   a "/retry" from the owner (or relayed by the Claude bridge) requests the check again.
  * Runs in: Node in GitHub Actions with the bot App token. Network: GitHub API via gh only.
- * Must never: treat a status from anyone but the owner as a pass, promote anything but
- * staging's head, or reopen an issue the owner closed (one issue per blocked request).
- * Shared with: scripts/live-check/run.mjs (status context and descriptions), scripts/bot/claude-bridge.mjs
+ * Must never: treat a status from anyone but the owner as a pass, ship a run other than the one
+ * the owner passed, promote anything but staging's head, or reopen an issue the owner closed
+ * (one issue per blocked request).
+ * Shared with: scripts/live-check/run.mjs (status context, and candidateRun, so the Mac tests the
+ * same run this ships), scripts/bot/claude-bridge.mjs
  * (the "Live check " title prefix and rm-retry markers), test U-38.
  */
 import path from "node:path";
@@ -41,18 +44,29 @@ export function latestStatus(statuses, context = CONTEXT) {
 }
 
 /**
+ * The run id a status's link points at, if it's a run of this repository.
+ * @param {string|undefined} url
+ * @param {string} repoName
+ * @returns {number|null}
+ */
+export function runIdOf(url, repoName) {
+  const m = RUN_RE.exec(url ?? "");
+  return m && m[1] === repoName ? Number(m[2]) : null;
+}
+
+/**
  * The release run a candidate came from: the newest pending status the bot posted carries it.
+ * The owner's Mac and the promote step both use this, so they always mean the same run.
  * @param {object[]} statuses
  * @param {string} botLogin
  * @param {string} repoName
- * @returns {number|null} Run id.
+ * @returns {number|null} Run id; null (fail closed) if the bot posted none.
  */
 export function candidateRun(statuses, botLogin, repoName) {
   const s = [...(statuses ?? [])]
     .filter((x) => x.context === CONTEXT && x.state === "pending" && x.creator?.login === botLogin)
     .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
-  const m = RUN_RE.exec(s?.target_url ?? "");
-  return m && m[1] === repoName ? Number(m[2]) : null;
+  return runIdOf(s?.target_url, repoName);
 }
 
 /**
@@ -73,6 +87,9 @@ export function verifyCandidate(c) {
     const last = latestStatus(c.statuses);
     if (last?.state !== "success") problems.push(`the live check hasn't passed (latest: ${last?.state ?? "none"})`);
     else if (last.creator?.login !== c.owner) problems.push("the passing live check wasn't posted by the owner's account");
+    // The Mac links its Pass to the run it downloaded; shipping any other run's zip would ship
+    // something the owner never looked at.
+    else if (!runId || runIdOf(last.target_url, c.repoName) !== runId) problems.push("the owner's pass names a different release run (or none) than the one this would ship");
   }
   if (!runId) problems.push("no release run linked to this candidate");
   else if (!c.run || c.run.path !== ".github/workflows/release.yml" || c.run.status !== "completed" || c.run.conclusion !== "success") problems.push("its release run isn't a finished, green release.yml run");

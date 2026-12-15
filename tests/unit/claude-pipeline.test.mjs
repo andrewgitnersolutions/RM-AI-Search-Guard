@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { checkClaudeChanges, checkClaudeRefs, classifyPath, guardCalls, safetyProblems, unknownHosts } from "../../scripts/bot/claude-guard.mjs";
 import { branchIssue, importMessage, isRetry, mirrorKind, outcomeOf, plainLine, prBody, sanitizeReport, upstreamOf, workIssueBody, workShaOf } from "../../scripts/bot/claude-bridge.mjs";
 import { candidateRun, isRetryRequest, latestStatus, releaseVersion, verifyCandidate, watchDecision } from "../../scripts/release/candidate.mjs";
-import { CHECK_URLS, dialogText, FAIL_REASONS, REASK_MINUTES, shouldCheck, statusFor } from "../../scripts/live-check/run.mjs";
+import { CHECK_URLS, dialogText, FAIL_REASONS, REASK_MINUTES, shouldCheck, statusFor, testedRunLink } from "../../scripts/live-check/run.mjs";
 import { ROOT } from "../helpers/targets.mjs";
 
 /** Fake file access for checkClaudeChanges: added lines are head lines missing from base. */
@@ -166,12 +166,13 @@ test("U-37 bridge: mirrors only the bot's own alerts, keeps only primary-source 
   assert.doesNotMatch(pr.split("### The session's report")[1], /@/);
 });
 
-test("U-38a candidate gate: promotes only staging's head, a release commit whose zip came from a green release run, after the owner's own passing live check", () => {
+test("U-38a candidate gate: promotes only staging's head, a release commit whose zip came from a green release run, after the owner's own passing live check on that same run", () => {
   const bot = "rm-bot[bot]";
   const owner = "theowner";
   const R = "o/r";
   const st = (state, login, at, target_url = "") => ({ context: "raisemark/staging-live-check", state, creator: { login }, created_at: at, target_url, id: Date.parse(at) });
-  const statuses = [st("success", owner, "2026-12-15T10:20:00Z"), st("pending", owner, "2026-12-15T10:05:00Z"), st("pending", bot, "2026-12-15T10:00:00Z", `https://github.com/${R}/actions/runs/77`)];
+  const run77 = `https://github.com/${R}/actions/runs/77`;
+  const statuses = [st("success", owner, "2026-12-15T10:20:00Z", run77), st("pending", owner, "2026-12-15T10:05:00Z", run77), st("pending", bot, "2026-12-15T10:00:00Z", run77)];
   const ok = {
     sha: "s1", stagingHead: "s1", message: "release: v1.0.5\n", manifestVersion: "1.0.5", statuses, owner, botLogin: bot, repoName: R,
     run: { path: ".github/workflows/release.yml", status: "completed", conclusion: "success" }, ciGreen: true, mainIsAncestor: true, tagExists: false, skipLiveCheck: false,
@@ -181,7 +182,10 @@ test("U-38a candidate gate: promotes only staging's head, a release commit whose
   bad({ stagingHead: "s2" }, /staging's head/);
   bad({ message: "Merge main" }, /not a release commit/);
   bad({ manifestVersion: "1.0.4" }, /manifest says/);
-  bad({ statuses: [st("success", "someone", "2026-12-15T10:20:00Z"), ...statuses.slice(1)] }, /owner's account/);
+  bad({ statuses: [st("success", "someone", "2026-12-15T10:20:00Z", run77), ...statuses.slice(1)] }, /owner's account/);
+  bad({ statuses: [st("success", owner, "2026-12-15T10:20:00Z", `https://github.com/${R}/actions/runs/78`), ...statuses.slice(1)] }, /different release run/);
+  bad({ statuses: [st("success", owner, "2026-12-15T10:20:00Z"), ...statuses.slice(1)] }, /different release run/);
+  bad({ statuses: [st("success", owner, "2026-12-15T10:20:00Z", "https://github.com/other/r/actions/runs/77"), ...statuses.slice(1)] }, /different release run/);
   bad({ statuses: [st("failure", owner, "2026-12-15T10:30:00Z"), ...statuses] }, /latest: failure/);
   bad({ statuses: statuses.slice(0, 2) }, /no release run/);
   bad({ statuses: [statuses[0], st("pending", bot, "2026-12-15T10:00:00Z", "https://github.com/other/r/actions/runs/77")] }, /no release run/);
@@ -195,6 +199,7 @@ test("U-38a candidate gate: promotes only staging's head, a release commit whose
   assert.equal(releaseVersion("release: v1.2.3 and more"), null);
   assert.equal(latestStatus(statuses).state, "success");
   assert.equal(candidateRun(statuses, bot, R), 77);
+  assert.equal(candidateRun([st("pending", "someone", "2026-12-15T10:30:00Z", `https://github.com/${R}/actions/runs/99`), ...statuses], bot, R), 77, "only the bot's link counts");
 });
 
 test("U-38b live-check watcher: one needs-human issue when the check fails, is inconclusive or nobody has answered a day after the request; retries only from the owner or the bridge", () => {
@@ -220,7 +225,7 @@ test("U-38b live-check watcher: one needs-human issue when the check fails, is i
   assert.equal(isRetryRequest({ user: { login: "x" }, body: "/retry <!-- rm-retry:12 -->" }, "o", bot), false);
 });
 
-test("U-38c one-click live check: asks only about a waiting candidate (again an hour after Later), posts success only for Pass, and only fixed text reaches GitHub", () => {
+test("U-38c one-click live check: asks only about a waiting candidate (again an hour after Later), tests the run the bot linked, posts success only for Pass, and only fixed text reaches GitHub", () => {
   const owner = "o";
   const now = Date.parse("2026-12-15T12:00:00Z");
   const sc = (latest, message = "release: v1.0.5") => shouldCheck({ message, latest, owner, nowMs: now });
@@ -249,4 +254,11 @@ test("U-38c one-click live check: asks only about a waiting candidate (again an 
   assert.ok(CHECK_URLS.some((u) => new URL(u.url).searchParams.get("udm") === "50"));
   assert.ok(CHECK_URLS.some((u) => new URL(u.url).pathname === "/aimode"));
   assert.match(dialogText("1.0.5"), /v1\.0\.5[\s\S]*CAPTCHA, solve it there yourself/);
+
+  const bot = "rm-bot[bot]";
+  const R = "o/r";
+  const pend = (login, id, at) => ({ context: "raisemark/staging-live-check", state: "pending", creator: { login }, created_at: at, target_url: `https://github.com/${R}/actions/runs/${id}` });
+  const sts = [pend("someone", 99, "2026-12-15T10:30:00Z"), pend(owner, 77, "2026-12-15T10:10:00Z"), pend(bot, 77, "2026-12-15T10:00:00Z")];
+  assert.equal(testedRunLink(sts, bot, R), `https://github.com/${R}/actions/runs/77`, "the Mac tests the run the bot linked, the same one promote ships");
+  assert.equal(testedRunLink(sts.slice(0, 2), bot, R), null, "no bot link, nothing to test");
 });
