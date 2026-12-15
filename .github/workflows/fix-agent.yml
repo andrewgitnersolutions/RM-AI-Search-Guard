@@ -47,6 +47,13 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.actor == vars.NOTIFY_USER
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # The bot secrets live in the bots environment (main and staging only), so a workflow pushed
+    # to any other branch can't read them. Its OIDC subject is therefore ...:environment:bots, which
+    # is what the raisemark-agent service account's WIF binding trusts (docs/08 §7). No deployment
+    # record: the environment is only for its secrets (D14).
+    environment:
+      name: bots
+      deployment: false
     permissions:
       contents: read
       id-token: write

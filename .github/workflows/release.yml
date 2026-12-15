@@ -1,18 +1,20 @@
-# Release (D9): on every src/ change merged into staging, copy main's pipeline files and merge main
-# in (scripts/bot/staging-sync.mjs), bump the patch version,
-# build, run every test, promote dist/, commit "release: vX", zip dist/ once (SHA-256 recorded),
-# fast-forward main, create the GitHub Release, then publish THAT zip to the Chrome Web Store from
-# the production environment. CWS_PUBLISH_ENABLED (repo variable) is the kill switch: anything but
-# "true" is a dry run that only reads the store status. Agents never publish (AGENTS.md).
+# Release (D9, D13): on every src/ change merged into staging, and on every Claude fix the router
+# merges into main (subject "claude: ..."), copy main's pipeline files and merge main into staging
+# (scripts/bot/staging-sync.mjs), bump the patch version, build, run every test, promote dist/,
+# commit "release: vX", and zip dist/ once (SHA-256 recorded) as this run's release-zip artifact.
+# That commit goes to staging only, as a release candidate: a pending raisemark/staging-live-check
+# status asks the owner's Mac for the live check (scripts/live-check/). Only when the Mac posts
+# success does release-promote.yml fast-forward main, tag, create the GitHub Release and publish
+# THAT zip to the Chrome Web Store. Agents never publish (AGENTS.md).
 name: release
 on:
   push:
-    branches: [staging]
+    branches: [staging, main]
     paths: ["src/**"]
   workflow_dispatch:
     inputs:
       dry_run:
-        description: Build, test and zip, but push nothing and only read the store status.
+        description: Build, test and zip, but push nothing and request no live check.
         type: boolean
         default: true
 permissions:
@@ -22,11 +24,18 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
+    # A Claude fix lands on main (it needed the owner's approval there); other main pushes keep
+    # shipping with the next release, as before.
     if: >-
-      (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'release:')) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/staging' && !startsWith(github.event.head_commit.message, 'release:')) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'claude:')) ||
       (github.event_name == 'workflow_dispatch' && github.actor == vars.NOTIFY_USER)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    # Secrets only, no deployment record: these jobs run many times a day (D14).
+    environment:
+      name: bots
+      deployment: false
     outputs:
       version: ${{ steps.bump.outputs.version }}
       sha: ${{ steps.commit.outputs.sha }}
@@ -86,14 +95,13 @@ jobs:
       - name: Static and unit tests (after promotion, S-02b dist/ == fresh build)
         run: npm test
       - id: commit
-        name: Commit and tag the release
+        name: Commit the release candidate
         env:
           VERSION: ${{ steps.bump.outputs.version }}
         run: |
           set -euo pipefail
           git add -A src/manifest.json src/ui/options.html package.json package-lock.json dist
           git commit -m "release: v$VERSION"
-          git tag "v$VERSION"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - id: zip
         name: Zip dist/ once and record its SHA-256
@@ -116,7 +124,7 @@ jobs:
           range="HEAD"; [ -n "$PREV" ] && range="$PREV..HEAD"
           git log --format='%s' $range | grep -v '^release:' | grep -v '^Merge main into staging' | grep -v '^sync: ' > "$RUNNER_TEMP/changes.txt" || true
           prs=$(grep -oE '\(#[0-9]+\)$' "$RUNNER_TEMP/changes.txt" | tr -d '(#)' | sort -un | tr '\n' ' ' | sed 's/ $//' || true)
-          { echo "Automated release built from \`staging\` by the release workflow."; echo; echo "Changes:"; sed 's/^/- /' "$RUNNER_TEMP/changes.txt"; } > "$RUNNER_TEMP/notes.md"
+          { echo "Automated release built from \`staging\` by the release workflow."; echo; echo "Changes:"; sed 's/^/- /' "$RUNNER_TEMP/changes.txt"; } > release-notes.md
           echo "prs=$prs" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -124,21 +132,28 @@ jobs:
           path: |
             ${{ steps.zip.outputs.name }}
             ${{ steps.zip.outputs.name }}.sha256
+            release-notes.md
           retention-days: 90
           if-no-files-found: error
-      - name: Push staging, the tag, fast-forward main, and create the GitHub Release
+      - name: Push the candidate to staging and ask the owner's Mac for the live check
         if: steps.mode.outputs.dry_run != 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           VERSION: ${{ steps.bump.outputs.version }}
-          ZIP: ${{ steps.zip.outputs.name }}
+          PRS: ${{ steps.notes.outputs.prs }}
+          NOTIFY_USER: ${{ vars.NOTIFY_USER }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          # One atomic push: staging, main (fast-forward only, so main always equals a released
-          # staging commit) and the tag land together or not at all.
-          git push --atomic origin HEAD:staging HEAD:main "refs/tags/v$VERSION"
-          gh release create "v$VERSION" "$ZIP" "$ZIP.sha256" --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" \
-            --title "RaiseMark v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          # staging only: main and the tag move in release-promote.yml after the live check passes.
+          git push origin HEAD:staging
+          sha=$(git rev-parse HEAD)
+          # The status links this run, whose release-zip artifact is the candidate the Mac checks
+          # and release-promote.yml publishes (scripts/release/candidate.mjs).
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state=pending -f context=raisemark/staging-live-check \
+            -f description="v$VERSION is waiting for the live check on the owner's Mac" -f target_url="$RUN_URL" > /dev/null
+          msg="@$NOTIFY_USER release candidate v$VERSION is on \`staging\`. It reaches \`main\` and the Chrome Web Store only after the live check on your Mac passes. Run: $RUN_URL"
+          for pr in $PRS; do gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -f "body=$msg" > /dev/null; done
       - name: On failure, open an issue for the owner
         if: failure()
         env:
@@ -148,79 +163,3 @@ jobs:
         run: |
           gh issue create --repo "$GITHUB_REPOSITORY" --label needs-human --title "Release blocked" \
             --body "@$NOTIFY_USER the release workflow failed before publishing anything: $RUN_URL"
-  publish:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    environment: production
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - id: app
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-zip
-          path: ${{ runner.temp }}/release
-      - name: Verify the zip is the one the build job tested
-        working-directory: ${{ runner.temp }}/release
-        run: sha256sum -c ./*.sha256
-      - id: gauth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
-        with:
-          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          # The publisher account is separate from the agents' Vertex account, and its WIF binding
-          # only trusts jobs running in the production environment.
-          service_account: ${{ vars.GCP_PUBLISHER_SERVICE_ACCOUNT }}
-          token_format: access_token
-          access_token_scopes: https://www.googleapis.com/auth/chromewebstore
-          access_token_lifetime: 900s
-          create_credentials_file: false
-      - id: cws
-        name: Publish to the Chrome Web Store (dry run unless CWS_PUBLISH_ENABLED is "true")
-        env:
-          CWS_ACCESS_TOKEN: ${{ steps.gauth.outputs.access_token }}
-          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
-          CWS_ITEM_ID: ${{ vars.CWS_ITEM_ID }}
-          CWS_PUBLISH_ENABLED: ${{ needs.build.outputs.dry_run == 'true' && 'false' || vars.CWS_PUBLISH_ENABLED }}
-          VERSION: ${{ needs.build.outputs.version }}
-        run: |
-          set -euo pipefail
-          node scripts/release/cws.mjs publish --zip "$RUNNER_TEMP/release/raisemark-v$VERSION.zip" --version "$VERSION" --out "$RUNNER_TEMP/cws.json"
-          {
-            echo "### Chrome Web Store: v$VERSION"
-            echo
-            echo '```json'
-            cat "$RUNNER_TEMP/cws.json"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          summary=$(node -e 'const r=require(process.argv[1]);const p=r.plan;let s=`${p.action}: ${p.reason}`;if(r.dryRun)s+=" (dry run: CWS_PUBLISH_ENABLED is not true)";if(r.sent)s+=` -> submitted for review (state ${r.publishState})`;if(r.warnings?.length)s+=`; warnings: ${r.warnings.join("; ")}`;console.log(s)' "$RUNNER_TEMP/cws.json")
-          echo "summary=$summary" >> "$GITHUB_OUTPUT"
-      - name: Tell the owner on each shipped PR (or in an issue)
-        if: always() && needs.build.outputs.dry_run != 'true'
-        env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          NOTIFY_USER: ${{ vars.NOTIFY_USER }}
-          PRS: ${{ needs.build.outputs.prs }}
-          VERSION: ${{ needs.build.outputs.version }}
-          SUMMARY: ${{ steps.cws.outputs.summary || 'publish step failed; see the run' }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          msg="@$NOTIFY_USER release v$VERSION: $SUMMARY. Run: $RUN_URL"
-          if [ -n "$PRS" ]; then
-            for pr in $PRS; do gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -f "body=$msg" > /dev/null; done
-          else
-            n=$(gh issue create --repo "$GITHUB_REPOSITORY" --title "Release v$VERSION" --body "$msg" | sed 's#.*/##')
-            gh issue close "$n" --repo "$GITHUB_REPOSITORY"
-          fi

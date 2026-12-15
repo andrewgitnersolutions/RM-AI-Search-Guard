@@ -3,7 +3,10 @@ local-cws/
 
 # OS & editor/agent artifacts
 .DS_Store
-.claude/
+# Local agent state stays out; the Claude fix playbook and its auditor are shared (D12).
+.claude/*
+!.claude/skills/
+!.claude/agents/
 
 # Dependencies & logs
 node_modules/

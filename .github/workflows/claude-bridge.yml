@@ -1,0 +1,64 @@
+# Claude bridge (D12): links this repository with the private work repo where Claude fix sessions
+# run (scripts/bot/claude-bridge.mjs). Mirrors new Chrome alerts and live-check notices there,
+# imports work branches that pass the Claude change guard as bot-authored PRs to main, relays
+# the sessions' findings back, and passes "/retry" requests on. Off until the CLAUDE_WORK_REPO
+# variable is set and the bot App is installed on the work repo (docs/08 §10).
+# Runs from main only; the work repo's code is never run, only diffed.
+name: claude-bridge
+on:
+  issues:
+    types: [opened, labeled, closed]
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: claude-bridge
+  cancel-in-progress: false
+jobs:
+  bridge:
+    if: github.ref == 'refs/heads/main' && vars.CLAUDE_WORK_REPO != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Secrets only, no deployment record: these jobs run many times a day (D14).
+    environment:
+      name: bots
+      deployment: false
+    permissions:
+      contents: read
+    steps:
+      - id: names
+        env:
+          WORK: ${{ vars.CLAUDE_WORK_REPO }}
+        run: |
+          set -euo pipefail
+          [[ "$WORK" =~ ^${GITHUB_REPOSITORY_OWNER}/[A-Za-z0-9._-]+$ ]] || { echo "::error::CLAUDE_WORK_REPO must be a repo of ${GITHUB_REPOSITORY_OWNER}"; exit 1; }
+          echo "repos=${GITHUB_REPOSITORY#*/},${WORK#*/}" >> "$GITHUB_OUTPUT"
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          # This repository and the work repo, nothing else.
+          repositories: ${{ steps.names.outputs.repos }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+      - uses: ./.github/actions/bot-identity
+        with:
+          app-slug: ${{ steps.app.outputs.app-slug }}
+          token: ${{ steps.app.outputs.token }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Mirror, relay and import
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BOT_LOGIN: ${{ steps.app.outputs.app-slug }}[bot]
+          NOTIFY_USER: ${{ vars.NOTIFY_USER }}
+          CLAUDE_WORK_REPO: ${{ vars.CLAUDE_WORK_REPO }}
+        run: node scripts/bot/claude-bridge.mjs

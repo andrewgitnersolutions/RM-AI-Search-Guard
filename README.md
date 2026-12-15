@@ -37,9 +37,11 @@
 
 ## How Updates Ship
 
-Selector updates for Google markup changes go through an automated, test-gated pipeline ([`docs/08-RELEASE-PIPELINE.md`](docs/08-RELEASE-PIPELINE.md)). A scheduled detector runs fixed test searches in a maintainer's browser, never on student devices, guided by public news signals. When it confirms that an AI element is leaking, it captures one example of the element. A bot then proposes new entries for [`src/shared/google-dom.json`](src/shared/google-dom.json), the only file bots may change. The update merges and is submitted to the Chrome Web Store only after every static, unit and browser test passes and an automated code review finds nothing to fix.
+Selector updates for Google markup changes go through an automated, test-gated pipeline ([`docs/08-RELEASE-PIPELINE.md`](docs/08-RELEASE-PIPELINE.md)). A scheduled detector runs fixed test searches in a maintainer's browser, never on student devices, guided by public news signals. When it confirms that an AI element is leaking, it captures one example of the element. A bot then proposes new entries for [`src/shared/google-dom.json`](src/shared/google-dom.json), the only file bots may change. The update merges only after every static, unit and browser test passes.
 
-The Organic Results Safety Guard, the permissions and all extension code stay human-reviewed. Each release on GitHub carries the exact zip sent to the store and its SHA-256 checksum. Chrome installs updates automatically, so districts don't need to do anything.
+Changes to Chrome itself, such as new built-in AI features or policies, can need code or admin guidance rather than selector data. For those, an AI coding assistant researches official Chrome and Google sources and proposes a change. An independent automated audit checks it, and a maintainer must approve it before it merges.
+
+Before any release goes to the Chrome Web Store, it is loaded in a separate test browser on a maintainer's computer and checked on fixed English and Spanish test searches. The Organic Results Safety Guard, the permissions and all extension code stay human-reviewed. Each release on GitHub carries the exact zip sent to the store and its SHA-256 checksum. Chrome installs updates automatically, so districts don't need to do anything.
 
 ---
 

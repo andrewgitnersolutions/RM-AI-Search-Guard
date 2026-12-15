@@ -1,0 +1,223 @@
+# Release promote (D9, D13): when the owner's Mac posts a passing raisemark/staging-live-check on
+# the release candidate at staging's head, fast-forward main to it, tag it, create the GitHub
+# Release from the candidate's zip (checked against its SHA-256), then publish THAT zip to the
+# Chrome Web Store from the production environment. scripts/release/candidate.mjs refuses anything
+# else: not staging's head, a pass not posted by the owner's account, a run that isn't a green
+# release.yml run, a red ci-gate, a main that can't fast-forward. CWS_PUBLISH_ENABLED (repo
+# variable) is the kill switch: anything but "true" is a dry run that only reads the store status.
+# The owner can also run it by hand: dry_run to rehearse, skip_live_check for an emergency.
+# Runs from main only (status events always use the default branch's workflow files).
+name: release-promote
+on:
+  status:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Release candidate commit on staging (empty = staging's head).
+        required: false
+        type: string
+        default: ""
+      skip_live_check:
+        description: Emergency only. Promote without a passing live check.
+        type: boolean
+        default: false
+      dry_run:
+        description: Check the candidate and read the store status, but push and publish nothing.
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: release-promote
+  cancel-in-progress: false
+jobs:
+  promote:
+    if: >-
+      github.ref == 'refs/heads/main' && (
+        (github.event_name == 'status' && github.event.context == 'raisemark/staging-live-check' &&
+         github.event.state == 'success' && github.event.sender.login == vars.NOTIFY_USER) ||
+        (github.event_name == 'workflow_dispatch' && github.actor == vars.NOTIFY_USER))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Secrets only, no deployment record: these jobs run many times a day (D14).
+    environment:
+      name: bots
+      deployment: false
+    # The workflow's own token reads the candidate (its run, artifact, statuses and checks); the
+    # bot App token only pushes main and the tag, and creates the release.
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      statuses: read
+    outputs:
+      version: ${{ steps.verify.outputs.version }}
+      prs: ${{ steps.notes.outputs.prs }}
+      dry_run: ${{ steps.mode.outputs.dry_run }}
+    steps:
+      - id: mode
+        env:
+          DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: echo "dry_run=$([ "$DRY" = "true" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+      - uses: ./.github/actions/bot-identity
+        with:
+          app-slug: ${{ steps.app.outputs.app-slug }}
+          token: ${{ steps.app.outputs.token }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - id: verify
+        name: Check the candidate (scripts/release/candidate.mjs)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTIFY_USER: ${{ vars.NOTIFY_USER }}
+          BOT_LOGIN: ${{ steps.app.outputs.app-slug }}[bot]
+          CANDIDATE_SHA: ${{ github.event_name == 'status' && github.event.sha || inputs.sha }}
+          SKIP_LIVE_CHECK: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_live_check }}
+        run: |
+          set -euo pipefail
+          node scripts/release/candidate.mjs verify > "$RUNNER_TEMP/verify.json"
+          cat "$RUNNER_TEMP/verify.json"
+          if [ "$(jq -r .ok "$RUNNER_TEMP/verify.json")" != "true" ]; then
+            echo "::error::not promoting: $(jq -r '.problems | join("; ")' "$RUNNER_TEMP/verify.json")"
+            exit 1
+          fi
+          { echo "version=$(jq -r .version "$RUNNER_TEMP/verify.json")"; echo "sha=$(jq -r .sha "$RUNNER_TEMP/verify.json")"; echo "run_id=$(jq -r .runId "$RUNNER_TEMP/verify.json")"; } >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-zip
+          path: ${{ runner.temp }}/release
+          run-id: ${{ steps.verify.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - id: notes
+        name: Verify the zip is the candidate the release run tested
+        working-directory: ${{ runner.temp }}/release
+        env:
+          VERSION: ${{ steps.verify.outputs.version }}
+          SKIPPED: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_live_check }}
+        run: |
+          set -euo pipefail
+          sha256sum -c ./*.sha256
+          unzip -p "raisemark-v$VERSION.zip" manifest.json | jq -e --arg v "$VERSION" '.version == $v' > /dev/null
+          if [ "$SKIPPED" = "true" ]; then printf '\n**Promoted by the owner without a live check (emergency).**\n' >> release-notes.md; fi
+          prs=$(grep -oE '\(#[0-9]+\)$' release-notes.md | tr -d '(#)' | sort -un | tr '\n' ' ' | sed 's/ $//' || true)
+          echo "prs=$prs" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: promoted-zip
+          path: |
+            ${{ runner.temp }}/release/raisemark-v${{ steps.verify.outputs.version }}.zip
+            ${{ runner.temp }}/release/raisemark-v${{ steps.verify.outputs.version }}.zip.sha256
+          retention-days: 90
+          if-no-files-found: error
+      - name: Fast-forward main, tag, and create the GitHub Release
+        if: steps.mode.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          VERSION: ${{ steps.verify.outputs.version }}
+          SHA: ${{ steps.verify.outputs.sha }}
+        run: |
+          set -euo pipefail
+          git fetch -q origin staging
+          git tag "v$VERSION" "$SHA"
+          # One atomic push: main (fast-forward only, so main always equals a released staging
+          # commit) and the tag land together or not at all.
+          git push --atomic origin "$SHA:refs/heads/main" "refs/tags/v$VERSION"
+          cd "$RUNNER_TEMP/release"
+          gh release create "v$VERSION" "raisemark-v$VERSION.zip" "raisemark-v$VERSION.zip.sha256" --repo "$GITHUB_REPOSITORY" \
+            --target "$SHA" --title "RaiseMark v$VERSION" --notes-file release-notes.md
+      - name: On failure, open an issue for the owner
+        if: failure() && steps.mode.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          NOTIFY_USER: ${{ vars.NOTIFY_USER }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" --label needs-human --title "Release promote blocked" \
+            --body "@$NOTIFY_USER release-promote refused or failed; nothing reached main or the store: $RUN_URL. If main moved on since the candidate was built, run **release** again to build a new one."
+  publish:
+    needs: promote
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: promoted-zip
+          path: ${{ runner.temp }}/release
+      - name: Verify the zip is the one the promote job checked
+        working-directory: ${{ runner.temp }}/release
+        run: sha256sum -c ./*.sha256
+      - id: gauth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          # The publisher account is separate from the agents' Vertex account, and its WIF binding
+          # only trusts jobs running in the production environment.
+          service_account: ${{ vars.GCP_PUBLISHER_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/chromewebstore
+          access_token_lifetime: 900s
+          create_credentials_file: false
+      - id: cws
+        name: Publish to the Chrome Web Store (dry run unless CWS_PUBLISH_ENABLED is "true")
+        env:
+          CWS_ACCESS_TOKEN: ${{ steps.gauth.outputs.access_token }}
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_ITEM_ID: ${{ vars.CWS_ITEM_ID }}
+          CWS_PUBLISH_ENABLED: ${{ needs.promote.outputs.dry_run == 'true' && 'false' || vars.CWS_PUBLISH_ENABLED }}
+          VERSION: ${{ needs.promote.outputs.version }}
+        run: |
+          set -euo pipefail
+          node scripts/release/cws.mjs publish --zip "$RUNNER_TEMP/release/raisemark-v$VERSION.zip" --version "$VERSION" --out "$RUNNER_TEMP/cws.json"
+          {
+            echo "### Chrome Web Store: v$VERSION"
+            echo
+            echo '```json'
+            cat "$RUNNER_TEMP/cws.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          summary=$(node -e 'const r=require(process.argv[1]);const p=r.plan;let s=`${p.action}: ${p.reason}`;if(r.dryRun)s+=" (dry run: CWS_PUBLISH_ENABLED is not true)";if(r.sent)s+=` -> submitted for review (state ${r.publishState})`;if(r.warnings?.length)s+=`; warnings: ${r.warnings.join("; ")}`;console.log(s)' "$RUNNER_TEMP/cws.json")
+          echo "summary=$summary" >> "$GITHUB_OUTPUT"
+      - name: Tell the owner on each shipped PR (or in an issue)
+        if: always() && needs.promote.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          NOTIFY_USER: ${{ vars.NOTIFY_USER }}
+          PRS: ${{ needs.promote.outputs.prs }}
+          VERSION: ${{ needs.promote.outputs.version }}
+          SUMMARY: ${{ steps.cws.outputs.summary || 'publish step failed; see the run' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          msg="@$NOTIFY_USER release v$VERSION passed the live check and was promoted: $SUMMARY. Run: $RUN_URL"
+          if [ -n "$PRS" ]; then
+            for pr in $PRS; do gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -f "body=$msg" > /dev/null; done
+          else
+            n=$(gh issue create --repo "$GITHUB_REPOSITORY" --title "Release v$VERSION" --body "$msg" | sed 's#.*/##')
+            gh issue close "$n" --repo "$GITHUB_REPOSITORY"
+          fi

@@ -201,3 +201,28 @@ test("S-09 version agrees across src/manifest.json, package.json, package-lock.j
   assert.equal(lock.packages[""].version, version);
   assert.match(read("src/ui/options.html"), new RegExp(`id="ext-version-badge"[^>]*>v${version.replace(/\./g, "\\.")}<`));
 });
+
+// S-10 (D14, 2026-12-15): the bot secrets live in the bots and production environments, which
+// only main and staging may use, so a workflow pushed to any other branch (or by a session that
+// can write workflows) can't read them. A job that reads a secret must name one of them.
+test("S-10 every workflow job that reads a secret runs in the bots or production environment", () => {
+  const dir = path.join(ROOT, ".github/workflows");
+  const problems = [];
+  for (const file of readdirSync(dir).filter((f) => /\.ya?ml$/.test(f))) {
+    const lines = readFileSync(path.join(dir, file), "utf8").split("\n");
+    const start = lines.findIndex((l) => /^jobs:\s*$/.test(l));
+    if (start < 0) continue;
+    const jobs = [];
+    for (const l of lines.slice(start + 1)) {
+      const m = /^ {2}([\w-]+):\s*$/.exec(l);
+      if (m) jobs.push({ name: m[1], body: [] });
+      else if (jobs.length) jobs.at(-1).body.push(l);
+    }
+    for (const j of jobs) {
+      const body = j.body.filter((l) => !/^\s*#/.test(l)).join("\n");
+      if (!/\$\{\{\s*secrets\./.test(body)) continue;
+      if (!/^ {4}environment:\s*(bots|production)\s*$|^ {4}environment:\s*\n {6}name:\s*(bots|production)\s*$/m.test(body)) problems.push(`${file} job ${j.name}`);
+    }
+  }
+  assert.deepEqual(problems, [], "these jobs read a secret outside the bots/production environments");
+});

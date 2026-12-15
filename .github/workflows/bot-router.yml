@@ -1,12 +1,16 @@
-# Bot router: merges a bot PR into staging once ci-gate is green on its latest commit, and flags
-# stuck PRs. There is no CodeRabbit step (it won't review bot-authored PRs; see
-# scripts/bot/router.mjs). GitHub auto-merge is never used. It runs only from main, so a PR's own
-# workflow files never run with the App key.
+# Bot router: merges a bot PR into staging once ci-gate is green on its latest commit, merges a
+# Claude fix PR into main once ci-gate is green AND the owner approved that exact commit (D12),
+# and flags stuck PRs. It also watches the release candidate's live check (D13) and emails the
+# owner when it fails or stalls (scripts/release/candidate.mjs watch). There is no CodeRabbit step
+# (it won't review bot-authored PRs; see scripts/bot/router.mjs). GitHub auto-merge is never used.
+# It runs only from main, so a PR's own workflow files never run with the App key.
 name: bot-router
 on:
   workflow_run:
     workflows: [ci-gate]
     types: [completed]
+  # Live-check results (status events always run the default branch's workflow files).
+  status:
   schedule:
     - cron: "*/20 * * * *"
   workflow_dispatch:
@@ -20,6 +24,10 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # Secrets only, no deployment record: these jobs run many times a day (D14).
+    environment:
+      name: bots
+      deployment: false
     permissions:
       contents: read
     steps:
@@ -41,3 +49,11 @@ jobs:
           BOT_LOGIN: ${{ steps.app.outputs.app-slug }}[bot]
           NOTIFY_USER: ${{ vars.NOTIFY_USER }}
         run: node scripts/bot/router.mjs
+      - name: Watch the release candidate's live check
+        # A router error mustn't also silence the live-check alerts.
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BOT_LOGIN: ${{ steps.app.outputs.app-slug }}[bot]
+          NOTIFY_USER: ${{ vars.NOTIFY_USER }}
+        run: node scripts/release/candidate.mjs watch

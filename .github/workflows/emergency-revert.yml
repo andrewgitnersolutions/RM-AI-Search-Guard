@@ -59,6 +59,10 @@ jobs:
       (needs.cancel.result == 'success' || needs.cancel.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # Secrets only, no deployment record: these jobs run many times a day (D14).
+    environment:
+      name: bots
+      deployment: false
     steps:
       - id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0

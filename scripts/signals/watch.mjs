@@ -13,8 +13,12 @@
  * URLs (the run logs are public), post item text with mentions or links, or start a fix itself.
  * State: the hidden JSON block in the body of the open "Detector signals" issue (label `signal`).
  * Editing an issue body sends no notification, so routine signals cost the owner no email; only a
- * likely Chrome-side change (which needs a code change) opens a needs-human issue that @mentions them.
- * Shared with: scripts/bot/agent-common.mjs (askDecisions), scripts/bot/github.mjs; test U-33.
+ * likely Chrome-side change (which needs a code change) opens a needs-human issue that @mentions them,
+ * and only one per Chrome topic per 14 days: later reports of the same topic are added to that
+ * issue's body without an email. Social-media posts are recorded as signals but never alert (they
+ * repost news, often wrongly, and arrive many times over).
+ * Shared with: scripts/bot/agent-common.mjs (askDecisions), scripts/bot/github.mjs,
+ * scripts/bot/claude-bridge.mjs (the alert title and "- Source:" line it mirrors); test U-33.
  */
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -48,6 +52,11 @@ const MAX_ITEMS_PER_RUN = 60;
 const MIN_P_SIGNAL = 0.6;
 /** At or above this a signal is "high"; a Chrome item this sure opens a needs-human issue. */
 const MIN_P_HIGH = 0.85;
+export const ALERT_PREFIX = "Chrome change may affect RaiseMark: ";
+/** One alert issue per Chrome topic in this window; later ones are appended to it. */
+const TOPIC_DAYS = 14;
+/** Social sites repost news (often wrongly) many times over: signals, never alerts. */
+const SOCIAL_HOSTS = /(^|\.)(facebook\.com|fb\.com|instagram\.com|threads\.net|tiktok\.com|x\.com|twitter\.com|youtube\.com|youtu\.be|reddit\.com|linkedin\.com|pinterest\.com|quora\.com|medium\.com)$/i;
 export const SIGNALS_TITLE = "Detector signals";
 const STATE_RE = /<!-- rm-signal-state:([A-Za-z0-9+/=]*) -->/;
 
@@ -121,6 +130,46 @@ export function selectItems(items, sinceMs) {
     .slice(0, MAX_ITEMS_PER_RUN);
 }
 
+/**
+ * Split this run's Chrome alerts into new issues and additions to a recent issue on the same
+ * topic. Pure, so U-33 can test it. Only the bot's own alert issues count, so nobody can open a
+ * look-alike issue to silence real alerts.
+ * @param {object[]} alerts - chromeAlerts from applyTriage (with topic).
+ * @param {object[]} issues - Recent needs-human issues (open and closed) from the API.
+ * @param {string} botLogin - The App's login.
+ * @param {number} nowMs
+ * @returns {{ create: object[], append: { issue: object, alerts: object[] }[] }}
+ */
+export function planAlerts(alerts, issues, botLogin, nowMs) {
+  const recent = (issues ?? []).filter((i) => !i.pull_request && i.user?.login === botLogin && String(i.title).startsWith(ALERT_PREFIX) && nowMs - Date.parse(i.created_at) < TOPIC_DAYS * 86_400_000);
+  const byTopic = new Map();
+  for (const i of [...recent].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))) {
+    const t = String(i.body ?? "").match(/<!-- rm-topic:([a-z_]{1,40}) -->/)?.[1];
+    if (t && !byTopic.has(t)) byTopic.set(t, i);
+  }
+  const create = [];
+  const append = new Map();
+  for (const a of alerts) {
+    const topic = a.topic || "other_chrome";
+    const hit = byTopic.get(topic);
+    if (hit) {
+      if (!append.has(hit.number)) append.set(hit.number, { issue: hit, alerts: [] });
+      append.get(hit.number).alerts.push(a);
+    } else {
+      // Two reports of one topic in the same run: the first opens the issue, the rest join it.
+      const first = create.find((c) => (c.topic || "other_chrome") === topic);
+      if (first) first.also = [...(first.also ?? []), a];
+      else create.push({ ...a });
+    }
+  }
+  return { create, append: [...append.values()] };
+}
+
+/** The "also reported" lines added to an alert issue for later reports of its topic. */
+export function alsoLines(alerts) {
+  return alerts.map((a) => `- Also reported: ${a.url} (P = ${Number(a.p).toFixed(2)}, ${String(a.added ?? "").slice(0, 10)})`).join("\n");
+}
+
 /** Parse the watcher state out of the signals issue body (empty state when missing or corrupt). */
 export function parseState(body) {
   const m = String(body ?? "").match(STATE_RE);
@@ -185,6 +234,17 @@ export const TRIAGE_QUESTIONS = {
     instructions: "Which kind of test search would most likely show the reported change on Google?",
     criteria: Object.fromEntries(Object.entries(TEST_QUERIES).map(([id, t]) => [id, t.about])),
   },
+  chrome_topic: {
+    type: "choice",
+    instructions: "If the item reports a change to the Chrome browser, which part does it touch?",
+    criteria: {
+      gemini_in_chrome: "Gemini in Chrome: the assistant, its skills or agent features, or Gemini acting on web pages.",
+      omnibox_ai_mode: "AI Mode or AI search in Chrome's address bar, new tab page or side panel.",
+      enterprise_policy: "Chrome enterprise policies or admin controls for AI features, such as AIModeSettings or GeminiSettings.",
+      extension_apis: "The extension platform: declarativeNetRequest, managed storage, content scripts, Manifest V3 rules or the Chrome Web Store.",
+      other_chrome: "Another Chrome change, or not about Chrome.",
+    },
+  },
 };
 
 /** The Decision 1 input for one item: plain text, already stripped of markup by parseFeed. */
@@ -196,7 +256,7 @@ export function itemInput(item) {
 /**
  * Turn one item's Decision 1 answers into a signal verdict.
  * @param {Record<string, any>} a - Answers keyed like TRIAGE_QUESTIONS.
- * @returns {{ verdict: string, p: number, confidence: string, surface: string, query: string, lang: string } | null}
+ * @returns {{ verdict: string, p: number, confidence: string, surface: string, query: string, lang: string, topic: string } | null}
  * null when the item is unrelated or Decision 1 isn't sure enough (recorded as seen only).
  */
 export function verdictFromAnswers(a) {
@@ -205,7 +265,17 @@ export function verdictFromAnswers(a) {
   if (!Object.hasOwn(TRIAGE_QUESTIONS.kind.criteria, kind) || !Number.isFinite(p) || kind === "none" || p < MIN_P_SIGNAL) return null;
   const surface = Object.hasOwn(TRIAGE_QUESTIONS.surface.criteria, a?.surface?.choice) ? a.surface.choice : "other";
   const test = kind === "search_ui" && Object.hasOwn(TEST_QUERIES, a?.test_query?.choice) ? TEST_QUERIES[a.test_query.choice] : null;
-  return { verdict: kind === "chrome" ? "chrome" : "search-ui", p: Math.round(p * 100) / 100, confidence: p >= MIN_P_HIGH ? "high" : "medium", surface, query: test?.q ?? "", lang: test?.lang ?? "" };
+  const topic = kind === "chrome" && Object.hasOwn(TRIAGE_QUESTIONS.chrome_topic.criteria, a?.chrome_topic?.choice) ? a.chrome_topic.choice : kind === "chrome" ? "other_chrome" : "";
+  return { verdict: kind === "chrome" ? "chrome" : "search-ui", p: Math.round(p * 100) / 100, confidence: p >= MIN_P_HIGH ? "high" : "medium", surface, query: test?.q ?? "", lang: test?.lang ?? "", topic };
+}
+
+/** Whether an item's link is a social-media post (never an alert source). */
+export function isSocial(url) {
+  try {
+    return SOCIAL_HOSTS.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -238,7 +308,7 @@ export function applyTriage(state, items, decisions, nowMs) {
     };
     next.signals.unshift(sig);
     added.push(sig);
-    if (sig.verdict === "chrome" && sig.confidence === "high" && !next.alerted.includes(sig.id)) {
+    if (sig.verdict === "chrome" && sig.confidence === "high" && !isSocial(sig.url) && !next.alerted.includes(sig.id)) {
       next.alerted.push(sig.id);
       chromeAlerts.push(sig);
     }
@@ -379,12 +449,19 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       if (issue) gh(`repos/${r}/issues/${issue.number}`, { method: "PATCH", fields: { body } });
       else gh(`repos/${r}/issues`, { method: "POST", fields: { title: SIGNALS_TITLE, body, "labels[]": "signal" } });
       const user = /^[A-Za-z0-9-]{1,39}$/.test(process.env.NOTIFY_USER ?? "") ? `@${process.env.NOTIFY_USER} ` : "";
-      for (const a of result.chromeAlerts) {
+      const recent = result.chromeAlerts.length ? gh(`repos/${r}/issues?state=all&labels=needs-human&sort=created&direction=desc&per_page=100`) ?? [] : [];
+      const plan = planAlerts(result.chromeAlerts, recent, process.env.BOT_LOGIN ?? "", nowMs);
+      for (const { issue: i, alerts } of plan.append) {
+        // Editing the body sends no email: a repeat of a topic already raised costs the owner nothing.
+        gh(`repos/${r}/issues/${i.number}`, { method: "PATCH", fields: { body: `${i.body}\n${alsoLines(alerts)}` } });
+        console.log(`added ${alerts.length} report(s) to #${i.number} (topic already raised)`);
+      }
+      for (const a of plan.create) {
         gh(`repos/${r}/issues`, {
           method: "POST",
           fields: {
-            title: `Chrome change may affect RaiseMark: ${a.title}`.slice(0, 200),
-            body: `${user}the signal watcher thinks this Chrome change likely affects RaiseMark. Chrome-side changes need a code change, so the bot won't try to fix it.\n\n- Source: ${a.url}\n- Gemini Decision 1: P = ${a.p.toFixed(2)} that this reports a Chrome-side change to AI search or extension APIs.\n\nCheck it, then close this issue.`,
+            title: `${ALERT_PREFIX}${a.title}`.slice(0, 200),
+            body: `${user}the signal watcher thinks this Chrome change likely affects RaiseMark. Chrome-side changes need a code change, so the bot won't try to fix it.\n\n- Source: ${a.url}\n- Gemini Decision 1: P = ${a.p.toFixed(2)} that this reports a Chrome-side change to AI search or extension APIs.\n- Topic: ${a.topic || "other_chrome"} (later reports of this topic in the next ${TOPIC_DAYS} days are added below, without an email)\n${a.also?.length ? `${alsoLines(a.also)}\n` : ""}\nWhen the Claude bridge is on, a Claude session researches it and posts here. Otherwise check it, then close this issue.\n\n<!-- rm-topic:${a.topic || "other_chrome"} -->`,
             "labels[]": "needs-human",
           },
         });

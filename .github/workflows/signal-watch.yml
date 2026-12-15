@@ -18,6 +18,10 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # Secrets only, no deployment record: these jobs run many times a day (D14).
+    environment:
+      name: bots
+      deployment: false
     permissions:
       contents: read
     steps:
@@ -38,6 +42,8 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           NOTIFY_USER: ${{ vars.NOTIFY_USER }}
+          # Only the bot's own alert issues count when it looks for a recent one on the same topic.
+          BOT_LOGIN: ${{ steps.app.outputs.app-slug }}[bot]
           # Optional. A secret, not a variable: this repo's run logs are public and GitHub prints
           # variable values in them, while each feed URL carries the owner's Google account number.
           GOOGLE_ALERTS_FEEDS: ${{ secrets.ALERTSRSSFEEDS }}

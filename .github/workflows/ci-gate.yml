@@ -1,7 +1,8 @@
 # ci-gate (D9/D10): the required status check on main and staging. Typecheck, build, static +
 # unit tests, browser tests (mock Google only), the google-dom.json validator, for bot/* branches
-# the bot allowlist, and for sync/* branches the check that a staging sync only brings main's
-# files. Runs without secrets; fork PRs get a read-only token.
+# the bot allowlist, for claude/chrome-* branches the Claude change guard (D12), and for sync/* branches
+# the check that a staging sync only brings main's files. Runs without secrets; fork PRs get a
+# read-only token.
 name: ci-gate
 on:
   pull_request:
@@ -35,6 +36,14 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/bot/check-allowlist.mjs "$BASE_SHA" "$HEAD_SHA"
+      # Only the bridge's imports (claude/chrome-<alert>): the owner's own Claude Code branches
+      # (claude/<anything else>) are ordinary human PRs.
+      - name: Claude change guard (claude/chrome-* branches only)
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'claude/chrome-')
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/bot/claude-guard.mjs "$BASE_SHA" "$HEAD_SHA"
       - name: Staging sync check (sync/* branches only)
         if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'sync/')
         env:

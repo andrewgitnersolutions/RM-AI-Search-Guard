@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { checkChanges, googleDomProblems, parseRawDiff } from "../../scripts/bot/check-allowlist.mjs";
 import { GOOGLE_DOM_PATH, labelProblems, readGoogleDom, selectorProblems, validateGoogleDom } from "../../scripts/bot/validate-google-dom.mjs";
 import { applyAdditions, quoteForComment } from "../../scripts/bot/agent-common.mjs";
-import { decide, kindOf, SYNC_BRANCH } from "../../scripts/bot/router.mjs";
+import { decide, kindOf, ownerApproved, SYNC_BRANCH } from "../../scripts/bot/router.mjs";
 import { apply as syncApply, drift as syncDrift, verify as syncVerify } from "../../scripts/bot/staging-sync.mjs";
 import { applyBump, compareVersions, FILES, nextPatch, parseVersion } from "../../scripts/release/bump-version.mjs";
 import { buildRequest, cancelPending, planPublish, publishRelease, summarize } from "../../scripts/release/cws.mjs";
@@ -275,7 +275,7 @@ test("U-29c kill switch: disabled runs fetchStatus only; enabled uploads, polls 
 
 const S0 = { draft: false, labels: ["bot-fix"], hoursSincePush: 1, daysOpen: 0.1, ci: "success" };
 
-test("U-30 router: merges only on a green ci-gate on HEAD; waits or flags drafts, failures, slow CI, parked and needs-human PRs; pipeline-test never merges", () => {
+test("U-30 router: merges only on a green ci-gate on HEAD (Claude PRs also need the owner's approval of HEAD); waits or flags drafts, failures, slow CI, parked and needs-human PRs; pipeline-test never merges", () => {
   const act = (o) => decide({ ...S0, ...o }).action;
   assert.equal(act({}), "merge");
   assert.equal(act({ ci: "pending" }), "wait");
@@ -303,6 +303,32 @@ test("U-30 router: merges only on a green ci-gate on HEAD; waits or flags drafts
   assert.equal(kindOf(pr("bot/fix-x", []), R, "bot[bot]"), null);
   assert.equal(kindOf(pr("bot/fix-x", ["bot-fix"], { head: { ref: "bot/fix-x", repo: { full_name: "fork/r" } } }), R, "bot[bot]"), null);
   assert.equal(kindOf(pr("bot/fix-x", ["bot-fix"], { base: { ref: "main" } }), R, "bot[bot]"), null);
+
+  // Claude fix PRs (D12): the bridge's own PRs into main, merged only with the owner's approval of HEAD.
+  const cpr = (o = {}) => pr("claude/chrome-30", ["claude-fix"], { base: { ref: "main" }, ...o });
+  assert.equal(kindOf(cpr(), R, "bot[bot]"), "claude");
+  assert.equal(kindOf(cpr({ user: { login: "theowner" } }), R, "bot[bot]"), null, "a Claude PR must be the bridge's");
+  assert.equal(kindOf(cpr({ labels: [] }), R, "bot[bot]"), null);
+  assert.equal(kindOf(cpr({ base: { ref: "staging" } }), R, "bot[bot]"), null);
+  assert.equal(kindOf(pr("claude/other", ["claude-fix"], { base: { ref: "main" } }), R, "bot[bot]"), null);
+  assert.equal(kindOf(cpr({ head: { ref: "claude/chrome-30", repo: { full_name: "fork/r" } } }), R, "bot[bot]"), null);
+  assert.equal(kindOf(pr("bot/fix-x", ["bot-fix", "claude-fix"], { base: { ref: "main" } }), R, "bot[bot]"), null);
+  const claude = (o) => act({ labels: ["claude-fix"], needsApproval: true, ...o });
+  assert.equal(claude({ approved: false }), "await-approval");
+  assert.equal(claude({ approved: true }), "merge");
+  assert.equal(claude({ approved: true, ci: "pending" }), "wait");
+  assert.equal(claude({ approved: true, ci: "failure" }), "flag");
+  assert.equal(claude({ approved: true, labels: ["claude-fix", "needs-human"] }), "wait", "an escalated change waits until the owner removes needs-human");
+  assert.equal(claude({ approved: true, labels: ["claude-fix", "pipeline-test"] }), "would-merge");
+  const H = "h".repeat(40);
+  const rv = (login, state, commit_id = H) => ({ user: { login }, state, commit_id });
+  assert.equal(ownerApproved([rv("o", "APPROVED")], "o", H), true);
+  assert.equal(ownerApproved([rv("o", "APPROVED", "old")], "o", H), false, "an approval of an earlier commit doesn't count");
+  assert.equal(ownerApproved([rv("someone", "APPROVED")], "o", H), false);
+  assert.equal(ownerApproved([rv("o", "APPROVED"), rv("o", "CHANGES_REQUESTED")], "o", H), false);
+  assert.equal(ownerApproved([rv("o", "APPROVED"), rv("o", "COMMENTED")], "o", H), true, "a comment doesn't undo an approval");
+  assert.equal(ownerApproved([rv("o", "APPROVED")], "", H), false);
+  assert.equal(ownerApproved([], "o", H), false);
 });
 
 test("U-31 store sync: marks live once, reports rejections once, never submits during a review or below the live version", async () => {
@@ -373,7 +399,7 @@ test("U-33 signal watcher: parses RSS/Atom/Google Alerts feeds, keeps only new A
   assert.equal(w.verdictFromAnswers(answers("none", 0.99, "other", "en_howto")), null);
   assert.equal(w.verdictFromAnswers(answers("search_ui", 0.55, "aimode", "en_howto")), null, "below 0.6 is not a signal");
   assert.equal(w.verdictFromAnswers(answers("made_up", 0.99, "aimode", "en_howto")), null);
-  assert.deepEqual(w.verdictFromAnswers(answers("search_ui", 0.7, "aimode", "es_howto")), { verdict: "search-ui", p: 0.7, confidence: "medium", surface: "aimode", query: "cómo hacer un avión de papel", lang: "es" });
+  assert.deepEqual(w.verdictFromAnswers(answers("search_ui", 0.7, "aimode", "es_howto")), { verdict: "search-ui", p: 0.7, confidence: "medium", surface: "aimode", query: "cómo hacer un avión de papel", lang: "es", topic: "" });
   assert.equal(w.verdictFromAnswers(answers("search_ui", 0.9, "made_up", "no_such_query")).query, "", "an unknown test-query id gives no query");
   assert.equal(w.verdictFromAnswers(answers("search_ui", 0.9, "made_up", "en_howto")).surface, "other");
 
@@ -403,6 +429,29 @@ test("U-33 signal watcher: parses RSS/Atom/Google Alerts feeds, keeps only new A
   assert.deepEqual(w.parseState("<!-- rm-signal-state:!!notbase64 -->"), { seen: [], signals: [], alerted: [] });
   const later = w.applyTriage(r1.state, [], [], now + 31 * 86_400_000);
   assert.equal(later.state.signals.length, 0, "signals expire after 30 days");
+
+  // Duplicates: social posts never alert; one alert issue per Chrome topic per 14 days.
+  const topicAnswers = (topic) => ({ ...answers("chrome", 0.95, "other", "en_howto"), chrome_topic: choice(topic, 0.9) });
+  assert.equal(w.verdictFromAnswers(topicAnswers("gemini_in_chrome")).topic, "gemini_in_chrome");
+  assert.equal(w.verdictFromAnswers(topicAnswers("made_up")).topic, "other_chrome");
+  assert.equal(w.verdictFromAnswers(answers("search_ui", 0.9, "aimode", "en_howto")).topic, "");
+  assert.equal(w.isSocial("https://www.facebook.com/x/posts/1"), true);
+  assert.equal(w.isSocial("https://m.youtube.com/watch?v=1"), true);
+  assert.equal(w.isSocial("https://blog.google/products/chrome/x"), false);
+  assert.equal(w.isSocial("not a url"), false);
+  const social = { ...gh, id: "s1", url: "https://www.instagram.com/p/1" };
+  const viaSocial = w.applyTriage(w.parseState(""), [social], [{ id: "s1", answers: topicAnswers("gemini_in_chrome") }], now);
+  assert.deepEqual([viaSocial.added.length, viaSocial.chromeAlerts.length], [1, 0], "a social post is a signal, never an alert");
+  const bot = "rm-bot[bot]";
+  const alertIssue = (o) => ({ number: 30, title: `${w.ALERT_PREFIX}x`, user: { login: bot }, created_at: "2026-12-05T00:00:00Z", body: "b\n<!-- rm-topic:gemini_in_chrome -->", state: "open", ...o });
+  const al = (topic, url) => ({ topic, url, p: 0.9, added: "2026-12-10T00:00:00Z", title: "t" });
+  const plan = w.planAlerts([al("gemini_in_chrome", "https://a.example/1"), al("extension_apis", "https://a.example/2"), al("extension_apis", "https://a.example/3")], [alertIssue({})], bot, now);
+  assert.deepEqual(plan.append.map((x) => [x.issue.number, x.alerts.length]), [[30, 1]]);
+  assert.deepEqual(plan.create.map((c) => [c.topic, (c.also ?? []).length]), [["extension_apis", 1]], "two reports of a new topic in one run open one issue");
+  assert.equal(w.planAlerts([al("gemini_in_chrome", "u")], [alertIssue({ user: { login: "someone" } })], bot, now).create.length, 1, "only the bot's own issues dedupe");
+  assert.equal(w.planAlerts([al("gemini_in_chrome", "u")], [alertIssue({ created_at: "2026-11-20T00:00:00Z" })], bot, now).create.length, 1, "after 14 days a topic alerts again");
+  assert.equal(w.planAlerts([al("gemini_in_chrome", "u")], [alertIssue({ state: "closed" })], bot, now).append.length, 1, "a recently closed alert still absorbs repeats");
+  assert.match(w.alsoLines([al("x", "https://a.example/1")]), /^- Also reported: https:\/\/a\.example\/1 \(P = 0\.90, 2026-12-10\)$/);
 });
 
 test("U-34 decision gate: a detector-started fix goes ahead only on a confident Decision 1 yes; a failed call or a missing answer is a no-go, and what it posts has no model text", async () => {
