@@ -36,6 +36,8 @@ const RUN_RE = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/(\d+)
 export const REASK_MINUTES = 60;
 /** The dialog closes itself before the next ask, so a forgotten one never piles up. */
 const DIALOG_SECONDS = 55 * 60;
+/** How long the test window gets to load RaiseMark before the check tabs open. */
+const EXTENSION_READY_MS = 6000;
 
 /** The fixed synthetic searches the window opens: nothing a student typed, nothing personal. */
 // FRAGILE(google-dom, last verified 2026-12-15): udm=50 and /aimode are Google's AI Mode URLs;
@@ -204,13 +206,20 @@ export async function ownerCheck(extDir, work, version) {
   const profile = path.join(work, "profile");
   closeBrowser(work);
   await prepareProfile(extDir, profile);
+  const exe = await chromiumPath();
   const child = spawn(
-    await chromiumPath(),
-    [`--user-data-dir=${profile}`, `--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`, "--no-first-run", "--no-default-browser-check", "--new-window", ...CHECK_URLS.map((u) => u.url)],
+    exe,
+    [`--user-data-dir=${profile}`, `--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`, "--no-first-run", "--no-default-browser-check", "--new-window", "about:blank"],
     { detached: true, stdio: "ignore" },
   );
   child.unref();
   writeFileSync(path.join(work, "browser.pid"), String(child.pid));
+  // Chrome loads a --load-extension copy a moment after it starts opening tabs, so URLs given at
+  // launch can reach AI Mode before RaiseMark's redirect rules exist (seen in the 2026-12-15
+  // trial). Open the check tabs only after RaiseMark has loaded: a second launch with the same
+  // profile hands the URLs to the running browser and exits.
+  await new Promise((resolve) => setTimeout(resolve, EXTENSION_READY_MS));
+  spawn(exe, [`--user-data-dir=${profile}`, ...CHECK_URLS.map((u) => u.url)], { detached: true, stdio: "ignore" }).unref();
   notify(`v${version} is ready. The test window is open.`);
   try {
     return ask(version);

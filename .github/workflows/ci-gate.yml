@@ -36,14 +36,22 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/bot/check-allowlist.mjs "$BASE_SHA" "$HEAD_SHA"
-      # Only the bridge's imports (claude/chrome-<alert>): the owner's own Claude Code branches
-      # (claude/<anything else>) are ordinary human PRs.
-      - name: Claude change guard (claude/chrome-* branches only)
+      # Only the bridge's imports, named exactly claude/chrome-<alert number> (the same pattern as
+      # router.mjs and claude-bridge.mjs). The owner's own Claude Code branches, even ones named
+      # claude/chrome-<words>, are ordinary human PRs. Expressions have no regex, so the exact
+      # match is done in bash; the branch name arrives through env, never spliced into the script.
+      - name: Claude change guard (claude/chrome-<n> branches only)
         if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'claude/chrome-')
         env:
+          HEAD_REF: ${{ github.head_ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: node scripts/bot/claude-guard.mjs "$BASE_SHA" "$HEAD_SHA"
+        run: |
+          if [[ ! "$HEAD_REF" =~ ^claude/chrome-[0-9]{1,6}$ ]]; then
+            echo "Not a Claude import branch; the guard doesn't apply."
+            exit 0
+          fi
+          node scripts/bot/claude-guard.mjs "$BASE_SHA" "$HEAD_SHA"
       - name: Staging sync check (sync/* branches only)
         if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'sync/')
         env:
