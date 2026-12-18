@@ -44,7 +44,7 @@ raisemark-search-guard/
 │   │   ├── errors.ts                    # Complete ERR_* / WARN_* catalog with actionable remediation
 │   │   ├── policy.ts                    # Policy loader, validator, sanitizer & Admin JSON formatter
 │   │   ├── selectors.ts                 # Versioned Tier 1 (semantic) + Tier 2 (structural) registry
-│   │   ├── google-dom.json              # Bot-editable selector/label lists read by selectors.ts (D10, docs/08)
+│   │   ├── google-dom.json              # Google DOM selector/label lists read by selectors.ts (validated by scripts/validate-google-dom.mjs)
 │   │   └── storage.ts                   # Typed chrome.storage.local & chrome.storage.managed wrappers
 │   ├── background/
 │   │   ├── service-worker.ts            # Ephemeral MV3 SW entrypoint & message router

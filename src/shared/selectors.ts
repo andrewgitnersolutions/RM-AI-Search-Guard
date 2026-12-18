@@ -4,11 +4,11 @@
  * detector config, and the safety-guard landmarks.
  * Runs in: content script on google.com.
  * Must never: be fetched or extended remotely (no remote config); changes ship in a release.
- * Bot-editable Google DOM data lives in shared/google-dom.json (D10) and is bundled at build time;
- * everything defined inline here (safety guard, leak detector, candidate and ancestor selectors,
- * Google-only AI Mode hrefs, PAA cards) is code-locked and outside the bots' allowlist.
+ * Google DOM data (AI selectors and en/es labels) lives in shared/google-dom.json, checked by
+ * scripts/validate-google-dom.mjs and bundled at build time; everything defined inline here (safety
+ * guard, leak detector, candidate and ancestor selectors, Google-only AI Mode hrefs, PAA cards) is code.
  * Shared with: content/dom-engine.ts. Hand-written selectors are mirrored in content/static-guard.css;
- * bot-added google-dom.json entries hide through the JS engine only (always behind isUnsafeToHide).
+ * entries added to google-dom.json hide through the JS engine only (always behind isUnsafeToHide).
  */
 
 import GOOGLE_DOM from "./google-dom.json";

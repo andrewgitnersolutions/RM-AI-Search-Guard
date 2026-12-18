@@ -20,7 +20,9 @@ To perform its core function on `google.com`, the extension:
 RaiseMark: AI Search Controls for K-12 does not use third-party analytics SDKs, advertising networks, or external servers, and never collects, sells, or shares data with third parties.
 
 ## How Updates Are Made
-RaiseMark's maintainers update the extension's selector lists through an automated build-and-test pipeline (`docs/08-RELEASE-PIPELINE.md`). That pipeline uses only public news and short, sanitized examples of Google's page markup. The examples are captured on fixed, synthetic test searches in a maintainer's own browser. It never uses student devices, student searches, or district data, and it adds no data collection to the extension.
+RaiseMark's maintainers fix and update the extension by hand, with automated tests and code review, and publish each merged fix to the Chrome Web Store (`docs/08-RELEASE-PIPELINE.md`). Updates never use student devices, student searches, or district data, and they add no data collection to the extension.
+
+When you email a bug report to info@raisemarkai.com, we track it as an issue in the project's public GitHub repository. The issue describes the problem in our own words. It never includes your name, email address, school or district, or any student information, and we don't copy screenshots or attachments into it.
 
 ## Data Retention & Deletion
 Local anonymous diagnostic counters remain strictly inside the browser's local storage (`chrome.storage.local`) on the device. On managed/force-installed devices, **"Reset Local Counters"** is locked so students cannot tamper with local metrics (counters are removed when the extension is uninstalled or the browser profile is cleared); on unmanaged IT test installs, IT staff can clear them at any time via **Options → IT Diagnostics → "Reset Local Counters"**.

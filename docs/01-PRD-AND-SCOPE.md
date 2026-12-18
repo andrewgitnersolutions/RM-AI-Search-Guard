@@ -81,8 +81,7 @@ Everything below MUST be completely implemented, built, unit-tested, and canary-
    * **Playwright Paired Canary Suite (`npm run canary`):** Launches Control (extension OFF) vs Treatment (extension ON via `--load-extension=./dist`), tests canonical queries + `?udm=50` + `google.com/ai` + `udm=2` Images preservation + organic search link count guard (`>= 5` visible organic results), captures `.webm` click-through verification video and structured JSON report (`canary-report.json`).
 
 ### 3.2 Explicitly Out of Scope for Phase 1 (Deferred to Phase 2 / Non-Goals)
-* **Phase 2 (Spec'd in `docs/05-PHASE2-WATCHDOG-OPS-SPEC.md`, NOT built by 1-shot MVP agent):**
-  * Daily Antigravity scheduled cron wiring, live Chrome Web Store Publish API OAuth automation, and automated email dispatch to `andrew@raisemarkai.com`.
+* **Phase 2 (superseded 2026-12-17):** the daily watchdog concept (former `docs/05`) and the later automated bot pipeline were both dropped. Maintenance is a two-week review of reported issues with publish-on-merge (`docs/08-RELEASE-PIPELINE.md`).
 * **Permanent Non-Goals (Intentional Guardrails):**
   * Custom Chrome New Tab Page override (`chrome_url_overrides.newtab`) — intentionally excluded to prevent district Clever/ClassLink conflicts and CWS Single Purpose rejection.
   * Collecting or transmitting student emails, names, Chrome profile IDs, device serials, search query text, visited URLs, or precise per-event timestamps.

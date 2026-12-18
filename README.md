@@ -27,19 +27,16 @@
 | **2** | [`docs/02-ARCHITECTURE.md`](docs/02-ARCHITECTURE.md) | System architecture, Mermaid diagrams (Surface Ownership, Sequence, DNR Priority Engine, Policy Resolution), security & privacy invariants. |
 | **3** | [`docs/03-DEVELOPER-SPEC.md`](docs/03-DEVELOPER-SPEC.md) | Implementation spec: directory tree, `manifest.json`, `schema.json`, TypeScript types, DNR rules, multi-tier selector engine, error catalog, UI specs, and build/test scripts. |
 | **4** | [`docs/04-ADMIN-DEPLOYMENT-RUNBOOK.md`](docs/04-ADMIN-DEPLOYMENT-RUNBOOK.md) | Step-by-step Google Admin Console deployment guide (`AIModeSettings`, force-install, K–2 / 3–5 / 6–8 / 9–12 policy JSON presets, troubleshooting). |
-| **5** | [`docs/05-PHASE2-WATCHDOG-OPS-SPEC.md`](docs/05-PHASE2-WATCHDOG-OPS-SPEC.md) | Automated Canary & DOM maintenance workflow specification. |
-| **6** | [`docs/07-BREAKPOINT-AUDIT-LOG.md`](docs/07-BREAKPOINT-AUDIT-LOG.md) | Active engineering roadmap, breakpoint audit log (`BP-01`–`BP-19`), owner decisions, and verification test matrix. |
-| **7** | [`docs/08-RELEASE-PIPELINE.md`](docs/08-RELEASE-PIPELINE.md) | Automated selector-fix and release pipeline: how Google markup changes become tested Chrome Web Store updates. |
-| **8** | [`PRIVACY.md`](PRIVACY.md) | K-12 Privacy Policy (zero PII, 100% local-only processing, zero external network transmissions). |
-| **9** | [`LICENSE`](LICENSE) | MIT License. |
+| **5** | [`docs/07-BREAKPOINT-AUDIT-LOG.md`](docs/07-BREAKPOINT-AUDIT-LOG.md) | Active engineering roadmap, breakpoint audit log (`BP-01`–`BP-19`), owner decisions, and verification test matrix. |
+| **6** | [`docs/08-RELEASE-PIPELINE.md`](docs/08-RELEASE-PIPELINE.md) | How bug reports become fixes, and how a merged fix is tested and published to the Chrome Web Store. |
+| **7** | [`PRIVACY.md`](PRIVACY.md) | K-12 Privacy Policy (zero PII, 100% local-only processing, zero external network transmissions). |
+| **8** | [`LICENSE`](LICENSE) | MIT License. |
 
 ---
 
 ## How Updates Ship
 
-Selector updates for Google markup changes go through an automated, test-gated pipeline ([`docs/08-RELEASE-PIPELINE.md`](docs/08-RELEASE-PIPELINE.md)). A scheduled detector runs fixed test searches in a maintainer's browser, never on student devices, guided by public news signals. When it confirms that an AI element is leaking, it captures one example of the element. A bot then proposes new entries for [`src/shared/google-dom.json`](src/shared/google-dom.json), the only file bots may change. The update merges and is submitted to the Chrome Web Store only after every static, unit and browser test passes and an automated code review finds nothing to fix.
-
-The Organic Results Safety Guard, the permissions and all extension code stay human-reviewed. Each release on GitHub carries the exact zip sent to the store and its SHA-256 checksum. Chrome installs updates automatically, so districts don't need to do anything.
+Maintainers review bug reports and Google markup changes every two weeks ([`docs/08-RELEASE-PIPELINE.md`](docs/08-RELEASE-PIPELINE.md)). Each fix is a pull request that a maintainer reviews, with an automated code review and every static, unit and browser test run against mock Google pages. When a fix that changes the extension is merged, it is built, tested again and submitted to the Chrome Web Store automatically. Each release on GitHub carries the exact zip sent to the store and its SHA-256 checksum. Chrome installs updates automatically, so districts don't need to do anything.
 
 ---
 
