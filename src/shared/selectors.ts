@@ -147,6 +147,7 @@ export const SELECTORS = {
         'a[href^="https://google.com/ai?"]',
         'a[href^="https://google.com/ai/"]'
       ],
+      localizedDirectSelectors: localized(GOOGLE_DOM.aiModeUi.localizedDirectSelectors),
       textCandidateSelectors: [
         '[role="tab"]',
         '[role="listitem"] a',

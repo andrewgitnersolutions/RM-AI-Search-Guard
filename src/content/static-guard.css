@@ -168,6 +168,27 @@ html[data-rmsg-hide-aimode="1"] button[jsname="B6rgad"] {
   padding: 0 !important;
 }
 
+/* Homepage AI entry points: search-box + menu, left rail (AI Mode threads and history) and prompt chips. */
+/* FRAGILE(google-dom, last verified 2026-12-18): same selectors as google-dom.json aiModeUi. Never match the
+   + button by its jsname (oYxtQd): the More, Any time and All results menus share it. */
+html[data-rmsg-hide-aimode="1"] div[role="button"][aria-label="Add files, tools, and select a model" i],
+html[data-rmsg-hide-aimode="1"] button[aria-label="New thread" i],
+html[data-rmsg-hide-aimode="1"] button[aria-label="Open sidebar" i],
+html[data-rmsg-hide-aimode="1"]:lang(es) div[role="button"][aria-label="Agregar archivos o herramientas, y seleccionar un modelo" i],
+html[data-rmsg-hide-aimode="1"]:lang(es) button[aria-label="Nueva conversación" i],
+html[data-rmsg-hide-aimode="1"]:lang(es) button[aria-label="Abrir barra lateral" i],
+html[data-rmsg-hide-aimode="1"] div[role="button"][jsname="pLYtdd"],
+html[data-rmsg-hide-aimode="1"] div[role="button"][jsname="KrqAEf"],
+html[data-rmsg-hide-aimode="1"] div[role="button"][jsname="aG66rb"] {
+  display: none !important;
+  visibility: hidden !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
 /* Auxiliary AI Features (Search Labs, Google Lens search bar trigger, AI follow-ups) */
 /* FRAGILE(google-dom, last verified 2026-11-21): Search by image / Búsqueda por imagen, aim-mars-input-plate, Ask anything / Haz una pregunta confirmed on live Google; labs.google.com and data-base-lens-url kept as legacy fallbacks. */
 html[data-rmsg-hide-aux="1"] a[href*="labs.google.com"] {

@@ -933,4 +933,4 @@ Found by reading live Google (signed in, no extension loaded; EN, `es-US`, `es-4
 
 **Verification:** typecheck, all S/U tests and all B tests pass on Chrome for Testing 143. **NOT RUN:** L-01–L-07 and the new settings with the extension loaded on live Google; M-01–M-05 (no managed device); O-02 (Chrome 134).
 
-**Known gap, not fixed here:** the Google homepage now shows a "+" tools menu, Create images / Ask about files / Brainstorm chips and a New thread button, which no bundled selector covers.
+- **`T-03` (new homepage AI buttons, same release):** `hideAiModeUi` now also hides the search-box "+" menu (files, tools, model picker), the left-rail Open sidebar (AI Mode history) and New thread buttons, and the Create images, Ask about files and Brainstorm chips. Labels were collected verbatim from live Google in `en`, `es-US` and `es-419`. They sit under `hideAiModeUi`, not the auxiliary toggle, because they all lead into AI Mode. The "+" button must be matched by label: its `jsname` (`oYxtQd`) is shared with the More, Any time and All results menus on results pages. Test **B-26** covers both languages, both hiding layers and the controls that must stay.

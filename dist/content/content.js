@@ -368,7 +368,7 @@
   }
 
   // src/shared/google-dom.json
-  var google_dom_default = { schemaVersion: 1, aiOverviews: { directSelectors: [{ value: '[data-attrid="AIOverview"]' }, { value: '[data-async-type="aiOverview"]' }], localizedDirectSelectors: { en: [{ value: '[aria-label="AI Overview"]' }], es: [{ value: '[aria-label="Visión general creada por IA"]' }] }, headingTexts: { en: [{ value: "ai overview" }], es: [{ value: "visión general creada por ia" }] }, tier2: [{ value: "#eKIzJc" }, { value: "div.YzCcne[data-mcpr]" }, { value: 'div[data-mcp="18"]' }] }, aiModeUi: { exactTexts: { en: [{ value: "ai mode" }, { value: "dive deeper in ai mode" }, { value: "ask ai mode" }], es: [{ value: "modo ia" }] }, tier2: [{ value: "div.olrp5b" }, { value: "button.plR5qb" }, { value: 'button[jsname="B6rgad"]' }] }, auxiliaryAi: { directSelectors: [{ value: 'a[href*="labs.google.com"]' }, { value: "[data-base-lens-url]" }, { value: '[data-xid="aim-mars-input-plate"]' }], localizedDirectSelectors: { en: [{ value: '[aria-label*="Search Labs" i]' }, { value: '[aria-label*="Search by image" i]' }, { value: '[aria-label*="Ask a follow up" i]' }, { value: '[placeholder*="Ask a follow up" i]' }, { value: '[aria-label*="Ask anything" i]:not([name="q"])' }, { value: '[placeholder*="Ask anything" i]:not([name="q"])' }], es: [{ value: '[aria-label*="Búsqueda por imagen" i]' }, { value: '[aria-label*="Haz una pregunta" i]:not([name="q"])' }, { value: '[placeholder*="Haz una pregunta" i]:not([name="q"])' }] }, aiAttributionMarkers: { en: [{ value: "ai overview" }, { value: "generative ai" }, { value: "ai-generated" }], es: [{ value: "visión general creada por ia" }] }, tier2: [{ value: 'div[jsname="R5mgy"]' }] } };
+  var google_dom_default = { schemaVersion: 1, aiOverviews: { directSelectors: [{ value: '[data-attrid="AIOverview"]' }, { value: '[data-async-type="aiOverview"]' }], localizedDirectSelectors: { en: [{ value: '[aria-label="AI Overview"]' }], es: [{ value: '[aria-label="Visión general creada por IA"]' }] }, headingTexts: { en: [{ value: "ai overview" }], es: [{ value: "visión general creada por ia" }] }, tier2: [{ value: "#eKIzJc" }, { value: "div.YzCcne[data-mcpr]" }, { value: 'div[data-mcp="18"]' }] }, aiModeUi: { localizedDirectSelectors: { en: [{ value: 'div[role="button"][aria-label="Add files, tools, and select a model" i]' }, { value: 'button[aria-label="New thread" i]' }, { value: 'button[aria-label="Open sidebar" i]' }], es: [{ value: 'div[role="button"][aria-label="Agregar archivos o herramientas, y seleccionar un modelo" i]' }, { value: 'button[aria-label="Nueva conversación" i]' }, { value: 'button[aria-label="Abrir barra lateral" i]' }] }, exactTexts: { en: [{ value: "ai mode" }, { value: "dive deeper in ai mode" }, { value: "ask ai mode" }], es: [{ value: "modo ia" }] }, tier2: [{ value: "div.olrp5b" }, { value: "button.plR5qb" }, { value: 'button[jsname="B6rgad"]' }, { value: 'div[role="button"][jsname="pLYtdd"]' }, { value: 'div[role="button"][jsname="KrqAEf"]' }, { value: 'div[role="button"][jsname="aG66rb"]' }] }, auxiliaryAi: { directSelectors: [{ value: 'a[href*="labs.google.com"]' }, { value: "[data-base-lens-url]" }, { value: '[data-xid="aim-mars-input-plate"]' }], localizedDirectSelectors: { en: [{ value: '[aria-label*="Search Labs" i]' }, { value: '[aria-label*="Search by image" i]' }, { value: '[aria-label*="Ask a follow up" i]' }, { value: '[placeholder*="Ask a follow up" i]' }, { value: '[aria-label*="Ask anything" i]:not([name="q"])' }, { value: '[placeholder*="Ask anything" i]:not([name="q"])' }], es: [{ value: '[aria-label*="Búsqueda por imagen" i]' }, { value: '[aria-label*="Haz una pregunta" i]:not([name="q"])' }, { value: '[placeholder*="Haz una pregunta" i]:not([name="q"])' }] }, aiAttributionMarkers: { en: [{ value: "ai overview" }, { value: "generative ai" }, { value: "ai-generated" }], es: [{ value: "visión general creada por ia" }] }, tier2: [{ value: 'div[jsname="R5mgy"]' }] } };
 
   // src/shared/selectors.ts
   function values(entries) {
@@ -467,6 +467,7 @@
           'a[href^="https://google.com/ai?"]',
           'a[href^="https://google.com/ai/"]'
         ],
+        localizedDirectSelectors: localized(google_dom_default.aiModeUi.localizedDirectSelectors),
         textCandidateSelectors: [
           '[role="tab"]',
           '[role="listitem"] a',
@@ -523,6 +524,10 @@
       ...SELECTORS.tier1.aiOverviews.directSelectors,
       ...SELECTORS.tier1.aiOverviews.localizedDirectSelectors.en
     ];
+    const aiModeDirectSelectors = [
+      ...SELECTORS.tier1.aiModeUi.directSelectors,
+      ...SELECTORS.tier1.aiModeUi.localizedDirectSelectors.en
+    ];
     const auxDirectSelectors = [
       ...SELECTORS.tier1.auxiliaryAi.directSelectors,
       ...SELECTORS.tier1.auxiliaryAi.localizedDirectSelectors.en
@@ -538,6 +543,7 @@
         aiAttributionMarkers.add(text);
       }
       overviewDirectSelectors.push(...SELECTORS.tier1.aiOverviews.localizedDirectSelectors.es);
+      aiModeDirectSelectors.push(...SELECTORS.tier1.aiModeUi.localizedDirectSelectors.es);
       auxDirectSelectors.push(...SELECTORS.tier1.auxiliaryAi.localizedDirectSelectors.es);
     }
     return {
@@ -545,6 +551,7 @@
       aiModeExactTexts,
       aiAttributionMarkers,
       overviewDirectCombined: overviewDirectSelectors.join(", "),
+      aiModeDirectCombined: aiModeDirectSelectors.join(", "),
       auxDirectCombined: auxDirectSelectors.join(", ")
     };
   }
@@ -554,7 +561,6 @@
   };
   var OVERVIEW_HEADING_COMBINED = SELECTORS.tier1.aiOverviews.headingSelectors.join(", ");
   var OVERVIEW_TIER2_COMBINED = SELECTORS.tier2.aiOverviews.join(", ");
-  var AI_MODE_DIRECT_COMBINED = SELECTORS.tier1.aiModeUi.directSelectors.join(", ");
   var AI_MODE_TEXT_COMBINED = SELECTORS.tier1.aiModeUi.textCandidateSelectors.join(", ");
   var AI_MODE_TIER2_COMBINED = SELECTORS.tier2.aiModeUi.join(", ");
   var AUX_PAA_COMBINED = SELECTORS.tier1.auxiliaryAi.paaCardSelectors.join(", ");
@@ -996,8 +1002,8 @@
   function collectAiModeUiCandidates(doc, errors, guardCache, lang = "en", extraSelectors, activeHidden = ALL_ACTIVE_HIDDEN_FILTER) {
     const candidates = [];
     const localeSet = LOCALE_SETS[lang];
-    if (AI_MODE_DIRECT_COMBINED) {
-      for (const el of safeQueryAll(doc, AI_MODE_DIRECT_COMBINED, errors)) {
+    if (localeSet.aiModeDirectCombined) {
+      for (const el of safeQueryAll(doc, localeSet.aiModeDirectCombined, errors)) {
         if (!isAlreadyHidden(el, activeHidden)) {
           candidates.push(promoteAiModeTarget(el, doc, guardCache));
         }

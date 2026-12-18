@@ -55,6 +55,10 @@ function buildLocaleSets(lang: SupportedUiLanguage) {
     ...SELECTORS.tier1.aiOverviews.directSelectors,
     ...SELECTORS.tier1.aiOverviews.localizedDirectSelectors.en
   ];
+  const aiModeDirectSelectors = [
+    ...SELECTORS.tier1.aiModeUi.directSelectors,
+    ...SELECTORS.tier1.aiModeUi.localizedDirectSelectors.en
+  ];
   const auxDirectSelectors = [
     ...SELECTORS.tier1.auxiliaryAi.directSelectors,
     ...SELECTORS.tier1.auxiliaryAi.localizedDirectSelectors.en
@@ -70,6 +74,7 @@ function buildLocaleSets(lang: SupportedUiLanguage) {
       aiAttributionMarkers.add(text);
     }
     overviewDirectSelectors.push(...SELECTORS.tier1.aiOverviews.localizedDirectSelectors.es);
+    aiModeDirectSelectors.push(...SELECTORS.tier1.aiModeUi.localizedDirectSelectors.es);
     auxDirectSelectors.push(...SELECTORS.tier1.auxiliaryAi.localizedDirectSelectors.es);
   }
   return {
@@ -77,6 +82,7 @@ function buildLocaleSets(lang: SupportedUiLanguage) {
     aiModeExactTexts,
     aiAttributionMarkers,
     overviewDirectCombined: overviewDirectSelectors.join(", "),
+    aiModeDirectCombined: aiModeDirectSelectors.join(", "),
     auxDirectCombined: auxDirectSelectors.join(", ")
   };
 }
@@ -90,7 +96,6 @@ const LOCALE_SETS: Record<SupportedUiLanguage, ReturnType<typeof buildLocaleSets
 // of looping per selector string (BP-09).
 const OVERVIEW_HEADING_COMBINED = SELECTORS.tier1.aiOverviews.headingSelectors.join(", ");
 const OVERVIEW_TIER2_COMBINED = SELECTORS.tier2.aiOverviews.join(", ");
-const AI_MODE_DIRECT_COMBINED = SELECTORS.tier1.aiModeUi.directSelectors.join(", ");
 const AI_MODE_TEXT_COMBINED = SELECTORS.tier1.aiModeUi.textCandidateSelectors.join(", ");
 const AI_MODE_TIER2_COMBINED = SELECTORS.tier2.aiModeUi.join(", ");
 const AUX_PAA_COMBINED = SELECTORS.tier1.auxiliaryAi.paaCardSelectors.join(", ");
@@ -794,7 +799,7 @@ export function promoteAiModeTarget(
 }
 
 /**
- * Collect AI Mode buttons, tabs and prompts from links, exact label text, Tier 2 selectors and extras.
+ * Collect AI Mode buttons, tabs and prompts from links, localized aria-labels, exact label text, Tier 2 selectors and extras.
  * @param doc - Page document.
  * @param errors - Collector for selector errors.
  * @param guardCache - Optional per-sweep safety-guard cache.
@@ -813,8 +818,8 @@ export function collectAiModeUiCandidates(
 ): Element[] {
   const candidates: Element[] = [];
   const localeSet = LOCALE_SETS[lang];
-  if (AI_MODE_DIRECT_COMBINED) {
-    for (const el of safeQueryAll(doc, AI_MODE_DIRECT_COMBINED, errors)) {
+  if (localeSet.aiModeDirectCombined) {
+    for (const el of safeQueryAll(doc, localeSet.aiModeDirectCombined, errors)) {
       if (!isAlreadyHidden(el, activeHidden)) {
         candidates.push(promoteAiModeTarget(el, doc, guardCache));
       }

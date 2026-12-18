@@ -26,6 +26,7 @@ export const LISTS = {
   "aiOverviews.localizedDirectSelectors": { kind: SEL, localized: true },
   "aiOverviews.headingTexts": { kind: LABEL, localized: true },
   "aiOverviews.tier2": { kind: SEL, localized: false },
+  "aiModeUi.localizedDirectSelectors": { kind: SEL, localized: true },
   "aiModeUi.exactTexts": { kind: LABEL, localized: true },
   "aiModeUi.tier2": { kind: SEL, localized: false },
   "auxiliaryAi.directSelectors": { kind: SEL, localized: false },

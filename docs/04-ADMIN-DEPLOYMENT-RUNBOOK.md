@@ -162,6 +162,7 @@ Each Chromebook still keeps its own aggregate counters (AI Overviews hidden, AI 
    * Scroll to **Extension policies** → confirm **RaiseMark: AI Search Controls for K-12** shows `Status: OK` with the expected grade-band JSON.
 2. Click the extension toolbar icon → confirm it displays **only** `"Managed by your school"`.
 3. Open a new tab and test:
+   * Open `https://www.google.com/` → confirm the **AI Mode** button, the **+** menu in the search box, and the **Create images**, **Ask about files** and **Brainstorm** buttons are gone, and the search box still works.
    * Search `"what is photosynthesis"` → confirm **no AI Overview** and **no AI Mode tab**, and organic search links load normally.
    * Navigate directly to `https://www.google.com/search?q=photosynthesis&udm=50` → confirm silent redirect to clean search preserving `q=photosynthesis`.
    * Navigate directly to `https://www.google.com/ai` → confirm silent redirect to `https://www.google.com/`.

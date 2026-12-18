@@ -19,7 +19,7 @@
     },
     "hideAiModeUi": {
       "title": "Hide AI Mode Buttons & Tabs",
-      "description": "Hide AI Mode buttons on the Google homepage, Search navigation bar, and 'Dive deeper in AI Mode' prompts. Defaults to true.",
+      "description": "Hide AI Mode buttons, the search-box + menu and AI prompt buttons on the Google homepage, the AI Mode tab in the Search navigation bar, and 'Dive deeper in AI Mode' prompts. Defaults to true.",
       "type": "boolean"
     },
     "blockAiModeNavigation": {

@@ -29,6 +29,18 @@
     ]
   },
   "aiModeUi": {
+    "localizedDirectSelectors": {
+      "en": [
+        { "value": "div[role=\"button\"][aria-label=\"Add files, tools, and select a model\" i]", "fragile": "google-dom, last verified 2026-12-18: search-box + button (hl=en); never match its jsname oYxtQd, which the More and Any time menus share" },
+        { "value": "button[aria-label=\"New thread\" i]", "fragile": "google-dom, last verified 2026-12-18: left rail button that starts an AI Mode thread (hl=en)" },
+        { "value": "button[aria-label=\"Open sidebar\" i]", "fragile": "google-dom, last verified 2026-12-18: left rail button that opens the AI Mode history panel (hl=en)" }
+      ],
+      "es": [
+        { "value": "div[role=\"button\"][aria-label=\"Agregar archivos o herramientas, y seleccionar un modelo\" i]", "fragile": "google-dom, last verified 2026-12-18: search-box + button, verbatim from hl=es and hl=es-419" },
+        { "value": "button[aria-label=\"Nueva conversación\" i]", "fragile": "google-dom, last verified 2026-12-18: left rail New thread button, verbatim from hl=es and hl=es-419" },
+        { "value": "button[aria-label=\"Abrir barra lateral\" i]", "fragile": "google-dom, last verified 2026-12-18: left rail Open sidebar button (AI Mode history), verbatim from hl=es and hl=es-419" }
+      ]
+    },
     "exactTexts": {
       "en": [
         { "value": "ai mode", "fragile": "google-dom, last verified 2026-11-21: \"AI Mode\" observed on live Google (?hl=en) nav tab and search-bar button" },
@@ -42,7 +54,10 @@
     "tier2": [
       { "value": "div.olrp5b", "fragile": "google-dom, last verified 2026-11-21: confirmed on live Google (?hl=en, ?hl=es, ?hl=es-419; 1 match wrapping AI Mode nav tab)" },
       { "value": "button.plR5qb", "fragile": "google-dom, last verified 2026-11-21: confirmed on live Google (?hl=en, ?hl=es, ?hl=es-419; 1 match on homepage and SERP search bar)" },
-      { "value": "button[jsname=\"B6rgad\"]", "fragile": "google-dom, last verified 2026-11-21: confirmed on live Google (?hl=en, ?hl=es, ?hl=es-419; 1 match on homepage and SERP search bar)" }
+      { "value": "button[jsname=\"B6rgad\"]", "fragile": "google-dom, last verified 2026-11-21: confirmed on live Google (?hl=en, ?hl=es, ?hl=es-419; 1 match on homepage and SERP search bar)" },
+      { "value": "div[role=\"button\"][jsname=\"pLYtdd\"]", "fragile": "google-dom, last verified 2026-12-18: homepage Create images chip (same jsname in en, es, es-419; 0 matches on results pages)" },
+      { "value": "div[role=\"button\"][jsname=\"KrqAEf\"]", "fragile": "google-dom, last verified 2026-12-18: homepage Ask about files chip (same jsname in en, es, es-419; 0 matches on results pages)" },
+      { "value": "div[role=\"button\"][jsname=\"aG66rb\"]", "fragile": "google-dom, last verified 2026-12-18: homepage Brainstorm chip (same jsname in en, es, es-419; 0 matches on results pages)" }
     ]
   },
   "auxiliaryAi": {

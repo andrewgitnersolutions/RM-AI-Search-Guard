@@ -837,7 +837,7 @@ equivalent("B-23", "search tabs show by default; turning toggles on hides only t
     await page.waitForFunction(() => !document.getElementById("tab-forums").checkVisibility());
     const two = await visibilityById(page);
     assert.deepEqual(TAB_IDS.map((id) => two[id]), [true, true, false, false]);
-    for (const id of [...MUST_STAY, "r-forums", "view-all-videos"]) assert.equal(two[id], true, `${id} should stay visible`);
+    for (const id of [...MUST_STAY, "more-menu", "r-forums", "view-all-videos"]) assert.equal(two[id], true, `${id} should stay visible`);
     await setOverrides(b, { hideForumsTab: false, hideShoppingTab: true, hideVideosTab: true, hideShortVideosTab: true });
     await page.waitForFunction(() => document.getElementById("tab-forums").checkVisibility() && !document.getElementById("tab-short").checkVisibility());
     const swapped = await visibilityById(page);
@@ -898,4 +898,41 @@ equivalent("B-25", "Chrome accepts every redirect rule pattern (one refused patt
     }
     assert.deepEqual(refused, []);
     return refused;
+  }));
+
+equivalent("B-26", "homepage AI entry points (+ menu, sidebar, New thread, prompt chips) are hidden in English and Spanish by CSS alone and by the sweep; search box, voice, Lucky, Settings and the results-page More menu stay", (target) =>
+  withBrowser(target, async (b) => {
+    const page = await b.context.newPage();
+    const AI = ["plus", "rail-sidebar", "rail-thread", "chip-images", "chip-files", "chip-brainstorm", "home-aimode"];
+    const KEEP = ["q", "search-form", "voice", "chip-lucky", "rail-settings", "home-search"];
+    const out = {};
+    for (const fixture of ["home", "home-es"]) {
+      await page.goto(`https://www.google.com/?fixture=${fixture}`);
+      await settle(page);
+      const vis = await visibilityById(page);
+      for (const id of AI) assert.equal(vis[id], false, `${fixture}: ${id} should be hidden`);
+      for (const id of KEEP) assert.equal(vis[id], true, `${fixture}: ${id} should stay visible`);
+      // Strip one layer at a time: the sweep's marker must exist, and CSS alone must also hide.
+      const layers = await page.evaluate((ids) => ids.map((id) => {
+        const el = document.getElementById(id);
+        const swept = el.getAttribute("data-rmsg-hidden");
+        el.removeAttribute("data-rmsg-hidden");
+        el.style.removeProperty("display");
+        return [swept, el.checkVisibility()];
+      }), AI);
+      for (const [i, [swept, visibleWithCssOnly]] of layers.entries()) {
+        assert.equal(swept, "aimode", `${fixture}: ${AI[i]} not swept`);
+        assert.equal(visibleWithCssOnly, false, `${fixture}: ${AI[i]} not hidden by CSS alone`);
+      }
+      out[fixture] = vis;
+    }
+    await page.goto("https://www.google.com/search?q=x&udm=14");
+    await settle(page);
+    assert.equal((await visibilityById(page))["more-menu"], true, "More menu shares the + button's jsname and must stay");
+    await setOverrides(b, { hideAiModeUi: false });
+    await page.goto("https://www.google.com/?fixture=home");
+    await settle(page);
+    const off = await visibilityById(page);
+    for (const id of AI) assert.equal(off[id], true, `${id} shows when hideAiModeUi is off`);
+    return out;
   }));
