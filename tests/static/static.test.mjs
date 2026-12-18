@@ -181,15 +181,15 @@ for (const [name, dir] of S06B_DIRS) {
   });
 }
 
-// S-08 (D10, 2026-12-10): once bots can merge, no failing test may be excused. A listed test must
-// fail with its recorded message (tests/helpers/equivalence.mjs), so a non-empty list would let a
-// change that breaks that test merge as "expected".
-test("S-08 tests/known-failures.json lists no failures (D10)", () => {
+// S-08 (D9, 2026-12-10): merging to main can publish a release, so no failing test may be excused.
+// A listed test must fail with its recorded message (tests/helpers/equivalence.mjs), so a non-empty
+// list would let a change that breaks that test merge and ship as "expected".
+test("S-08 tests/known-failures.json lists no failures (D9)", () => {
   const known = JSON.parse(readFileSync(path.join(ROOT, "tests/known-failures.json"), "utf8"));
   assert.deepEqual(known.failures, {}, "known failures must stay empty while the release pipeline is on");
 });
 
-// S-09 (D10): the release pipeline bumps these together (scripts/release/bump-version.mjs); a
+// S-09 (D9): `npm run bump` (scripts/release/bump-version.mjs) moves these together; a
 // mismatch would ship a zip whose Options badge or package metadata disagrees with the manifest.
 test("S-09 version agrees across src/manifest.json, package.json, package-lock.json and the Options badge", () => {
   const read = (rel) => readFileSync(path.join(ROOT, rel), "utf8");

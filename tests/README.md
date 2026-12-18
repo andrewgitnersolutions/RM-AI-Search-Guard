@@ -43,17 +43,13 @@ be empty after Phase 4.
 | `RM_ALLOWED_DIFF` | Test IDs whose cross-target difference is reported as TODO instead of failing; the newest target must still pass on its own. Every ID needs a reason in the commit message. |
 | `RM_CHROMIUM_PATH` | A local Chromium / Chrome for Testing (≥ 134) for the B tests, if Playwright's own browser download isn't available. Branded Chrome can't load unpacked extensions. |
 
-## Release-pipeline tests (D9/D10, 2026-12-10)
+## Release tests (D9, 2026-12-10; trimmed 2026-12-17)
 
-`tests/unit/pipeline.test.mjs` (U-26–U-32) covers the bot validator, allowlist, version bump,
-Chrome Web Store client (mocked `fetch`), router, store sync and PR reports. `tests/browser/bot.test.mjs` covers
-B-19 (every bot-editable selector is safe on the clean fixtures), B-20 (each
-`tests/browser/bot-cases/*.json` case: the leaked element hides on the locked
-`tests/browser/bot-template.html` page and every `rmt-*` element stays visible) and B-21/B-21b
-(snippet sanitizer). Bot fixtures are sanitized copies of leaked elements, not full pages.
-U-33 covers the signal watcher (`scripts/signals/watch.mjs`), U-34 the Gemini Decision 1 gate on
-detector-started fixes (`scripts/bot/decision-gate.mjs`), and `tests/browser/detector.test.mjs`
-covers B-22 (the detector's read-only probe, `scripts/detector/probe.js`).
+`tests/unit/pipeline.test.mjs` covers the release gates: U-26 (the `google-dom.json` validator),
+U-28 (version bump), U-29 (Chrome Web Store client, mocked `fetch`), U-31 (store sync) and U-36
+(a PR that changes `dist/` must raise the version, because merging it publishes). The bot,
+detector and signal-watcher tests (U-27, U-30, U-32–U-35, B-19–B-22) were removed with that
+pipeline on 2026-12-17.
 
 ## What the tests never do
 

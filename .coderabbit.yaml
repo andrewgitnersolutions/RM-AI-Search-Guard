@@ -14,6 +14,7 @@ reviews:
     - "!local-cws/**"
     - "!build/**"
     - "!dist/**"
+    - "!package-lock.json"
 
   path_instructions:
     - path: "**/*.{js,ts,mjs,cjs}"
@@ -59,31 +60,40 @@ reviews:
 
     - path: "src/shared/google-dom.json"
       instructions: |
-        Bot-editable selector data (D10). Bots may only append entries. For each new entry check:
+        Google DOM data (AI selectors and en/es labels), validated by scripts/validate-google-dom.mjs (U-26).
+        For each added or changed entry check:
         - The selector or label targets only a Google AI surface (AI Overview, AI Mode, Labs/Lens/follow-up), never
           organic results, ads, People Also Ask, the search box, navigation tabs, or page landmarks.
         - It isn't so generic that it could match unrelated Google UI (e.g. a lone common class name).
-        - Its `fragile` note says what it matches and carries today's date.
-        - Existing entries are unchanged (append-only); report any edit or removal as a blocker.
+        - Its `fragile` note says what it matches and carries the date it was confirmed on live Google.
+        - Labels are English or Spanish strings collected from live Google (`hl=en` / `hl=es`), never machine-translated.
+        - A removed entry needs a reason in the PR description (Google stopped using it), since removal can let a
+          surface reappear on older layouts.
+        - A new entry should come with a mock-page fixture or test change under tests/ that shows it hiding.
 
-    - path: "tests/browser/{fixtures/bot-*.html,bot-cases/*.json}"
+    - path: "src/**"
       instructions: |
-        Sanitized leaked-element fixtures and their bot cases (D10). Flag any personal data, real search query,
-        script, event handler, external URL, or organic result in a fixture.
+        Release and docs hygiene. Merging to main publishes whatever dist/ contains:
+        - If src/ changes what ships, dist/ must be rebuilt and promoted in the same PR (`npm run build`,
+          `npm run promote`) and the version raised with `npm run bump` (ci-gate's version gate and S-02b check this;
+          flag it early anyway).
+        - If admins, students, or public readers will see different behavior, README.md and
+          docs/04-ADMIN-DEPLOYMENT-RUNBOOK.md (and PRIVACY.md if permissions or data handling change) must be
+          updated in the same PR.
+        - Comments made wrong by the change must be fixed in the same PR (a stale comment is a bug).
 
-    - path: "scripts/{detector,signals}/**"
+    - path: "tests/**"
       instructions: |
-        Detection (D11). The probe must stay read-only (no clicks, typing, network or storage access). The detector
-        instructions must keep to fixed synthetic test searches, stop on CAPTCHAs, never edit the repo or the store,
-        and start at most one fix per run. The signal watcher must treat fetched items as untrusted data, classify
-        each in its own Gemini Decision 1 request with closed-set questions only (no generated text reaches the
-        issue; test queries come only from TEST_QUERIES), never log the owner's Google Alerts feed URLs, never
-        scrape Google Search, and never start a fix itself.
+        - Browser tests must never reach real Google or any other host: pages come from tests/browser/fixtures via
+          route interception (tests/helpers/browser.mjs).
+        - `tests/known-failures.json` must keep an empty `failures` object (S-08).
+        - Flag weakened assertions or deleted tests that aren't explained in the PR description.
 
-    - path: "scripts/bot/decision-gate.mjs"
+    - path: "scripts/release/**"
       instructions: |
-        Gemini Decision 1 go/no-go for detector-started fixes. It must fail closed (no confident yes, no fix),
-        see only the sanitized fixture, and post only numbers and option ids. Don't lower MIN_P_AI casually.
+        Release code (D9). It must honor the `CWS_PUBLISH_ENABLED` kill switch (only the exact string "true"
+        publishes), never publish a version at or below the live one, never cancel a review, publish only the zip
+        whose SHA-256 the build job recorded, and fail closed when git or store state is unclear.
 
     - path: ".github/**"
       instructions: |
@@ -92,3 +102,10 @@ reviews:
           pass them through `env:`.
         - Least-privilege `permissions:`; no `pull_request_target`; secrets and `id-token: write` only in jobs that need them.
         - Chrome Web Store steps must run in the `production` environment and honor `CWS_PUBLISH_ENABLED` (D9).
+
+# Project rules the reviewer should apply beyond the path instructions above.
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"

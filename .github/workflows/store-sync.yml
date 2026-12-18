@@ -1,7 +1,7 @@
 # Store sync (D9): every 6 hours, compare the latest GitHub release with the Chrome Web Store.
-# Sets the raisemark/store-live status on the release commit once Google publishes it (the
-# scheduled browser check waits for that), reports a rejection or takedown once, and submits a
-# release that was queued behind an earlier review. Submitting obeys CWS_PUBLISH_ENABLED.
+# Sets the raisemark/store-live status on the release commit once Google publishes it, reports a
+# rejection or takedown once (as an issue), and submits a release that was queued behind an earlier
+# review. Submitting obeys CWS_PUBLISH_ENABLED. Uses only the workflow's own GITHUB_TOKEN.
 name: store-sync
 on:
   schedule:
@@ -21,12 +21,11 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      actions: read
+      statuses: write
+      issues: write
+      pull-requests: write
     steps:
-      - id: app
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -36,7 +35,7 @@ jobs:
       - id: rel
         name: Latest release, its commit and its store-live status
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           busy=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml --json status --jq '[.[] | select(.status != "completed")] | length')
@@ -74,29 +73,27 @@ jobs:
           { echo "### Store sync: $TAG"; echo; echo "$decision"; echo; echo '```json'; cat "$RUNNER_TEMP/status.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           echo "action=$(jq -r .action <<<"$decision")" >> "$GITHUB_OUTPUT"
           echo "reason=$(jq -r .reason <<<"$decision")" >> "$GITHUB_OUTPUT"
-      - name: Mark the release live and tell the owner
+      - name: Mark the release live and comment on its PRs
         if: steps.decide.outputs.action == 'mark-live'
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.rel.outputs.sha }}
           VERSION: ${{ steps.rel.outputs.version }}
           PRS: ${{ steps.rel.outputs.prs }}
-          NOTIFY_USER: ${{ vars.NOTIFY_USER }}
         run: |
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=success -f context=raisemark/store-live \
             -f description="v$VERSION is live in the Chrome Web Store" > /dev/null
-          msg="@$NOTIFY_USER v$VERSION is live in the Chrome Web Store. The scheduled browser check will verify it at its next run (9am or 5pm)."
+          msg="v$VERSION is live in the Chrome Web Store."
           for pr in $PRS; do gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -f "body=$msg" > /dev/null; done
       - name: Report a rejection or takedown once
         if: steps.decide.outputs.action == 'mark-rejected' || steps.decide.outputs.action == 'taken-down'
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.rel.outputs.sha }}
           VERSION: ${{ steps.rel.outputs.version }}
           ACTION: ${{ steps.decide.outputs.action }}
           REASON: ${{ steps.decide.outputs.reason }}
-          NOTIFY_USER: ${{ vars.NOTIFY_USER }}
         run: |
           set -euo pipefail
           title="Chrome Web Store: v$VERSION $([ "$ACTION" = taken-down ] && echo 'item taken down' || echo 'rejected')"
@@ -105,13 +102,13 @@ jobs:
           fi
           open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq length)
           if [ "$open" -eq 0 ]; then
-            gh issue create --repo "$GITHUB_REPOSITORY" --label needs-human --title "$title" \
-              --body "@$NOTIFY_USER $REASON. Check the email from the Chrome Web Store and the developer dashboard. Nothing else will be submitted until a newer release."
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" \
+              --body "$REASON. Check the email from the Chrome Web Store and the developer dashboard. Nothing else will be submitted until a newer release."
           fi
       - name: Download the queued release zip and verify its checksum
         if: steps.decide.outputs.action == 'submit'
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.rel.outputs.tag }}
         run: |
           set -euo pipefail
@@ -132,14 +129,13 @@ jobs:
           node scripts/release/cws.mjs publish --zip "$RUNNER_TEMP/release/raisemark-v$VERSION.zip" --version "$VERSION" --out "$RUNNER_TEMP/cws.json"
           { echo '```json'; cat "$RUNNER_TEMP/cws.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           echo "sent=$(jq -r '.sent' "$RUNNER_TEMP/cws.json")" >> "$GITHUB_OUTPUT"
-      - name: Tell the owner the queued release was submitted
+      - name: Comment on its PRs that the queued release was submitted
         if: steps.submit.outputs.sent == 'true'
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.rel.outputs.version }}
           PRS: ${{ steps.rel.outputs.prs }}
-          NOTIFY_USER: ${{ vars.NOTIFY_USER }}
         run: |
           set -euo pipefail
-          msg="@$NOTIFY_USER store-sync submitted the queued v$VERSION to Chrome Web Store review."
+          msg="store-sync submitted the queued v$VERSION to Chrome Web Store review."
           for pr in $PRS; do gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -f "body=$msg" > /dev/null; done

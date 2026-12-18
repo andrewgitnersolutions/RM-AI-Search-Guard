@@ -1,17 +1,16 @@
 /**
- * Chrome Web Store API v2 client for the release pipeline (D9): status, upload + publish of the
- * exact zip the release workflow built and tested, and cancelling a pending review.
+ * Chrome Web Store API v2 client for the release workflow (D9): status, and upload + publish of the
+ * exact zip the release workflow built and tested.
  * Endpoints (developer.chrome.com/docs/webstore/using-api, checked 2026-12-10):
  *   GET  https://chromewebstore.googleapis.com/v2/publishers/P/items/I:fetchStatus
  *   POST https://chromewebstore.googleapis.com/upload/v2/publishers/P/items/I:upload   (zip body)
  *   POST https://chromewebstore.googleapis.com/v2/publishers/P/items/I:publish
- *   POST https://chromewebstore.googleapis.com/v2/publishers/P/items/I:cancelSubmission
  * Runs in: Node in GitHub Actions jobs that use the `production` environment, with a short-lived
  * OAuth token (scope chromewebstore) minted through Workload Identity Federation. No stored key.
  * Must never: run from an agent session (AGENTS.md hard rule), publish when CWS_PUBLISH_ENABLED
- * isn't exactly "true" (the kill switch; anything else is a dry run), cancel a review it didn't
- * mean to replace, or publish a version that isn't higher than the live one.
- * Shared with: .github/workflows/release.yml, store-sync.yml, emergency-revert.yml; test U-29.
+ * isn't exactly "true" (the kill switch; anything else is a dry run), cancel a review, or publish
+ * a version that isn't higher than the live one.
+ * Shared with: .github/workflows/release.yml, store-sync.yml; test U-29.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -22,7 +21,7 @@ const API = "https://chromewebstore.googleapis.com";
 
 /**
  * Build the HTTP request for one API operation.
- * @param {"status"|"upload"|"publish"|"cancel"} op - Operation.
+ * @param {"status"|"upload"|"publish"} op - Operation.
  * @param {{ publisherId: string, itemId: string, token: string, zip?: Buffer }} ctx - Ids, token, zip bytes.
  * @returns {{ method: string, url: string, headers: Record<string, string>, body?: Buffer | string }}
  */
@@ -41,8 +40,6 @@ export function buildRequest(op, ctx) {
     case "publish":
       // DEFAULT_PUBLISH: goes live as soon as review approves it. Warnings don't block; they're reported.
       return { method: "POST", url: `${API}/v2/${item}:publish`, headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify({ publishType: "DEFAULT_PUBLISH", blockOnWarnings: false }) };
-    case "cancel":
-      return { method: "POST", url: `${API}/v2/${item}:cancelSubmission`, headers: auth };
     default:
       throw new Error(`unknown operation ${op}`);
   }
@@ -138,20 +135,6 @@ export async function publishRelease(o) {
   return { before, plan, sent: true, uploadState: state, publishState: pub?.state ?? null, warnings: (pub?.warningInfo?.warnings ?? []).map((w) => `${w.reason}: ${w.description}`) };
 }
 
-/**
- * Cancel a pending review (emergency revert), when enabled.
- * @param {{ publisherId: string, itemId: string, token: string, enabled: boolean, fetchImpl?: typeof fetch }} o
- * @returns {Promise<object>} Outcome.
- */
-export async function cancelPending(o) {
-  const fetchImpl = o.fetchImpl ?? fetch;
-  const before = summarize(await send(buildRequest("status", o), fetchImpl));
-  if (before.submittedState !== "PENDING_REVIEW") return { before, cancelled: false, reason: "nothing in review" };
-  if (!o.enabled) return { before, cancelled: false, dryRun: true };
-  await send(buildRequest("cancel", o), fetchImpl);
-  return { before, cancelled: true };
-}
-
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [cmd, ...rest] = process.argv.slice(2);
   const flag = (name) => {
@@ -174,10 +157,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const version = flag("version");
       if (!zipPath || !version) throw new Error("publish needs --zip and --version");
       out = await publishRelease({ ...ctx, zip: readFileSync(zipPath), version });
-    } else if (cmd === "cancel") {
-      out = await cancelPending(ctx);
     } else {
-      console.error("usage: cws.mjs status | publish --zip <file> --version <v> [--out <file>] | cancel");
+      console.error("usage: cws.mjs status | publish --zip <file> --version <v> [--out <file>]");
       process.exit(2);
     }
     const text = `${JSON.stringify({ enabled: ctx.enabled, ...out }, null, 2)}\n`;

@@ -83,7 +83,7 @@ const STATIC_FILES = [
   "ui/shared.css",
 ];
 
-// The manifest is the single source of the version (D10): code fallbacks get it as a literal, and
+// The manifest is the single source of the version (D9): code fallbacks get it as a literal, and
 // scripts/release/bump-version.mjs only has to edit the manifest, package files and the Options badge.
 const VERSION = JSON.parse(readFileSync(path.join(SRC, "manifest.json"), "utf8")).version;
 

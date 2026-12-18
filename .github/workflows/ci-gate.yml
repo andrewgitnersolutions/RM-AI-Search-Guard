@@ -1,13 +1,13 @@
-# ci-gate (D9/D10): the required status check on main and staging. Typecheck, build, static +
-# unit tests, browser tests (mock Google only), the google-dom.json validator, for bot/* branches
-# the bot allowlist, and for sync/* branches the check that a staging sync only brings main's
-# files. Runs without secrets; fork PRs get a read-only token.
+# ci-gate: the required status check on main. Typecheck, build, static + unit tests, browser tests
+# (mock Google only), the google-dom.json validator, and on PRs the version gate: a PR that changes
+# dist/ must raise the version, because merging it publishes to the Chrome Web Store (release.yml).
+# Runs without secrets; fork PRs get a read-only token. Free: Actions minutes are free on public repos.
 name: ci-gate
 on:
   pull_request:
-    branches: [main, staging]
+    branches: [main]
   push:
-    branches: [main, staging]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,28 +29,16 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Bot allowlist (bot/* branches only)
-        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'bot/')
+      - name: Version gate (PRs only)
+        if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: node scripts/bot/check-allowlist.mjs "$BASE_SHA" "$HEAD_SHA"
-      - name: Staging sync check (sync/* branches only)
-        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'sync/')
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          git fetch -q --no-tags origin +refs/heads/main:refs/remotes/origin/main
-          node scripts/bot/staging-sync.mjs verify "$BASE_SHA" "$HEAD_SHA"
-      - run: node scripts/bot/validate-google-dom.mjs
+        run: node scripts/release/check-version.mjs "$BASE_SHA" "$HEAD_SHA"
+      - run: node scripts/validate-google-dom.mjs
       - run: npm run typecheck
       - run: npm run build
-      - name: Static and unit tests
-        env:
-          # staging holds bot changes whose dist/ is promoted by the release workflow, so S-02b
-          # (dist/ == fresh build) only applies to main and to release commits.
-          RM_PRE_PROMOTE: ${{ (github.base_ref == 'staging' || (github.event_name == 'push' && github.ref == 'refs/heads/staging' && !startsWith(github.event.head_commit.message, 'release:'))) && '1' || '' }}
+      - name: Static and unit tests (S-02b checks the committed dist/ equals this fresh build)
         run: npm test
       - run: npx playwright install --with-deps chromium
       - name: Browser tests (mock Google pages only)

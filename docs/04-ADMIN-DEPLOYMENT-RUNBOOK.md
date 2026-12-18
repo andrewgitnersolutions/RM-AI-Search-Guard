@@ -125,7 +125,7 @@ Allows AI Overviews for source-critique lessons while keeping full conversationa
     }
   }
   ```
-* **Selector Updates Ship Automatically:** When Google changes its markup, RaiseMark publishes a tested selector update through the Chrome Web Store, and force-installed devices pick it up through normal Chrome extension updates (usually within a few hours of store approval). You don't need to re-push policy JSON. `extraHideSelectors` is only a stopgap for the gap before an update is approved; remove your custom selectors once the update is installed. Each release and its checksum are listed on the project's GitHub Releases page (process: `docs/08-RELEASE-PIPELINE.md`).
+* **Selector Updates Ship Through the Chrome Web Store:** Maintainers review reports and Google markup changes every two weeks. Email **info@raisemarkai.com** if an AI feature reappears. A fix is published through the Chrome Web Store once it is merged and passes review, and force-installed devices pick it up through normal Chrome extension updates (usually within a few hours of store approval). You don't need to re-push policy JSON. `extraHideSelectors` is your stopgap until the update is installed; remove your custom selectors afterwards. Each release and its checksum are listed on the project's GitHub Releases page (process: `docs/08-RELEASE-PIPELINE.md`).
 
 ---
 

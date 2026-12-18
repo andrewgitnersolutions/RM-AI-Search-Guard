@@ -1,16 +1,16 @@
 /**
- * Deterministic rules for src/shared/google-dom.json, the only src/ file the fix agent may change
- * (D10). Every entry, old or new, must pass before a bot change can merge.
- * Runs in: Node (CI gate, fix agent, test U-26). No network.
- * Must never: be loosened by a bot PR (scripts/ is outside the bot allowlist), or accept
- * selectors that could hide core search UI. Chromium-side checks (parse + not over-broad) are B-19.
- * Shared with: scripts/bot/fix-agent.mjs, scripts/bot/check-allowlist.mjs.
+ * Deterministic rules for src/shared/google-dom.json, the Google DOM data (selectors and AI labels)
+ * the content script bundles at build time. Every entry, old or new, must pass before a change merges.
+ * Runs in: Node (ci-gate, release workflow, test U-26). No network.
+ * Must never: accept selectors or labels that could hide core search UI or organic results; it is a
+ * second line of defence behind isUnsafeToHide, not a replacement for it.
+ * Shared with: .github/workflows/ci-gate.yml, release.yml, tests/unit/pipeline.test.mjs.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const GOOGLE_DOM_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "shared", "google-dom.json");
+export const GOOGLE_DOM_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "shared", "google-dom.json");
 
 /** List kinds: what a list holds decides which value rules apply. */
 const SEL = "selector";
@@ -19,7 +19,7 @@ const MARKER = "marker";
 
 /**
  * Fixed shape of google-dom.json: group -> list -> kind, and whether the list is split by language.
- * Bots can add entries but never new groups, lists or languages (D5: English and Spanish only).
+ * New entries go into these lists only; no new groups, lists or languages (D5: English and Spanish only).
  */
 export const LISTS = {
   "aiOverviews.directSelectors": { kind: SEL, localized: false },
@@ -34,9 +34,6 @@ export const LISTS = {
   "auxiliaryAi.tier2": { kind: SEL, localized: false },
 };
 
-/** Which surface (fix-agent input) may touch which lists. */
-export const SURFACE_GROUP = { overview: "aiOverviews", aimode: "aiModeUi", aux: "auxiliaryAi" };
-
 export const LANGS = ["en", "es"];
 const MAX_ENTRIES_PER_LIST = 40;
 const MAX_SELECTOR_LENGTH = 200;
@@ -49,7 +46,7 @@ const ALLOWED_PSEUDO = new Set([
   "first-child", "last-child", "only-child", "first-of-type", "last-of-type", "only-of-type", "empty",
 ]);
 
-// Mirrors SELECTORS.safetyGuard in shared/selectors.ts plus the search input: a bot selector may
+// Mirrors SELECTORS.safetyGuard in shared/selectors.ts plus the search input: a selector may
 // mention these only inside :not(...). Kept here (not imported) so this file stays plain Node.
 // Structural patterns (ids, tags) run with quoted values emptied, so label text like
 // [aria-label="sign-up form"] can't trip them; attribute patterns run on the selector as written.
@@ -178,7 +175,7 @@ export function labelProblems(label, kind, lang) {
   if (label !== label.trim() || /\s{2,}|[\t\n\r]/.test(label)) problems.push("label must be trimmed with single spaces");
   if (/[<>"\\@\u0000-\u001f\u007f]/.test(label)) problems.push("label contains a forbidden character");
   if (DENIED_LABELS.has(label)) problems.push("label is core Google UI, not an AI feature");
-  // Every AI label Google ships says "AI" (en) or "IA" (es); requiring it keeps a bot from
+  // Every AI label Google ships says "AI" (en) or "IA" (es); requiring it keeps an entry from
   // hiding unrelated buttons and tabs by exact text.
   const aiWord = lang === "es" ? /(^|[^\p{L}\p{N}])(ia|ai)([^\p{L}\p{N}]|$)/u : /(^|[^\p{L}\p{N}])ai([^\p{L}\p{N}]|$)/u;
   if (!aiWord.test(label)) problems.push(`label must contain the word ${lang === "es" ? '"ia"' : '"ai"'}`);
@@ -274,22 +271,6 @@ export function validateGoogleDom(data, opts = {}) {
     }
   }
   return problems;
-}
-
-/**
- * Every selector in google-dom.json with its location, for the Chromium checks (B-19).
- * @param {object} data - Parsed JSON.
- * @returns {{ where: string, value: string }[]} Selectors in file order.
- */
-export function allSelectors(data) {
-  const out = [];
-  for (const [list, spec] of Object.entries(LISTS)) {
-    if (spec.kind !== SEL) continue;
-    for (const lang of spec.localized ? LANGS : [null]) {
-      for (const entry of getList(data, list, lang) ?? []) out.push({ where: lang ? `${list}.${lang}` : list, value: entry.value });
-    }
-  }
-  return out;
 }
 
 /**
