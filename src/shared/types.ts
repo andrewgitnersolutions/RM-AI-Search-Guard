@@ -7,13 +7,28 @@
  */
 
 import type { ALL_ERROR_CODES, ERROR_CATALOG } from "./errors";
-import type { EXTRA_SELECTOR_CATEGORIES, FEATURE_TOGGLE_KEYS, METRIC_KEYS, VALID_GRADE_BANDS } from "./defaults";
+import type { EXTRA_SELECTOR_CATEGORIES, FEATURE_TOGGLE_KEYS, METRIC_KEYS, TAB_TOGGLE_KEYS, VALID_GRADE_BANDS } from "./defaults";
 
 /** One of the six boolean protection toggles. */
 export type ToggleKey = (typeof FEATURE_TOGGLE_KEYS)[number];
 
 /** All six protection toggles. */
 export type Toggles = Record<ToggleKey, boolean>;
+
+/** One optional "hide this search tab" toggle. Off unless a district turns it on. */
+export type TabToggleKey = (typeof TAB_TOGGLE_KEYS)[number];
+
+/** All optional tab toggles. */
+export type TabToggles = Record<TabToggleKey, boolean>;
+
+/** Any boolean policy setting key. */
+export type PolicyToggleKey = ToggleKey | TabToggleKey;
+
+/** Every boolean policy setting: protections plus tab toggles. */
+export type PolicyToggles = Toggles & TabToggles;
+
+/** Toggles as rule building and sweeps read them: a missing tab toggle means off. */
+export type RuntimeToggles = Toggles & Partial<TabToggles>;
 
 /** A grade band from the schema, or "Unassigned". */
 export type GradeBand = (typeof VALID_GRADE_BANDS)[number];
@@ -49,7 +64,7 @@ export type PolicySource = "defaults" | "local-unmanaged" | "managed" | "managed
 export type InstallType = `${chrome.management.ExtensionInstallType}` | "unknown";
 
 /** The effective policy every bundle acts on. */
-export interface EffectivePolicy extends Toggles {
+export interface EffectivePolicy extends PolicyToggles {
   gradeBand: GradeBand;
   extraHideSelectors: ExtraHideSelectors;
   source: PolicySource;

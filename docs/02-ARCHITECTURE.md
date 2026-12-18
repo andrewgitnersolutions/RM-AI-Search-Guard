@@ -16,7 +16,7 @@ flowchart TB
     subgraph GAC["Google Admin Console (Per Grade-Band OU: K-2, 3-5, 6-8, 9-12)"]
         direction LR
         NAT["Native Chrome Policy\nAIModeSettings = 1\n(Chrome/ChromeOS 138+)"]
-        MAN["Policy for Extensions\nJSON via schema.json\n(6 toggles + gradeBand + extraHideSelectors)"]
+        MAN["Policy for Extensions\nJSON via schema.json\n(6 protections + 4 optional tab toggles + gradeBand + extraHideSelectors)"]
     end
 
     subgraph BROWSER["Managed Student Chromebook / Chrome Browser (134+)"]
@@ -89,7 +89,7 @@ sequenceDiagram
 
 ## 3. Declarative Net Request (DNR) Priority & Loop-Freedom Architecture
 
-Chrome's `declarativeNetRequest` uses Google's **RE2** regex engine (which intentionally forbids negative lookaheads `(?!...)` to prevent catastrophic backtracking). To guarantee **zero redirect loops** while supporting BOTH `blockAiModeNavigation` and optional `forceWebOnlySearch` (`udm=14`) without breaking Google Images (`udm=2`), Videos (`udm=7`), Shopping (`udm=28`), or News (`tbm=nws`), dynamic rules are structured into **5 strict priority tiers**:
+Chrome's `declarativeNetRequest` uses Google's **RE2** regex engine (which intentionally forbids negative lookaheads `(?!...)` to prevent catastrophic backtracking). To guarantee **zero redirect loops** while supporting BOTH `blockAiModeNavigation` and optional `forceWebOnlySearch` (`udm=14`) without breaking Google Images (`udm=2`), Videos (`udm=7`), Shopping (`udm=28`), or News (`tbm=nws`), dynamic rules are structured into **7 strict priority tiers**:
 
 ```mermaid
 flowchart TD
@@ -101,8 +101,12 @@ flowchart TD
     P50B -->|"Yes"| ACT50B["REDIRECT\nRewrite path -> /search, keep q,\napply AI Mode udm/session transform,\nSet fragment #rm_sg_aimode"]
     P50B -->|"No"| P45{"Priority 45 (Rule 112)\nblockAiModeNavigation=true AND\nqueryless /ai or /aimode?"}
     P45 -->|"Yes"| ACT45["REDIRECT\nhttps://www.google.com/#rm_sg_aimode"]
-    P45 -->|"No"| P40{"Priority 40 (Rule 120)\nforceWebOnlySearch=true AND\nURL already has udm= or tbm=?"}
-    P40 -->|"Yes"| ACT40["ALLOW (Terminal)\nPreserves udm=14 (stops loop),\nudm=2 Images, udm=7 Videos,\ntbm=nws News, tbm=bks Books"]
+    P45 -->|"No"| P44{"Priority 44 (Rule 121)\nforceWebOnlySearch=true AND\nudm= appears more than once?"}
+    P44 -->|"Yes"| ACT44["REDIRECT\nRemove every udm (Rule 130 then sets 14)"]
+    P44 -->|"No"| P43{"Priority 43 (Rules 140-143)\nURL opens a tab this policy hides?"}
+    P43 -->|"Yes"| ACT43["REDIRECT\nforceWebOnly ? udm=14 : remove udm\nRemove tbm"]
+    P43 -->|"No"| P40{"Priority 40 (Rules 120, 122, 123)\nforceWebOnlySearch=true AND\nudm= or tbm= is a known tab?"}
+    P40 -->|"Yes"| ACT40["ALLOW (Terminal)\nPreserves udm=14 (stops loop) and the\ntabs listed in src/shared/search-tabs.ts"]
     P40 -->|"No"| P30{"Priority 30 (Rule 130)\nforceWebOnlySearch=true AND\n/search?...q=?"}
     P30 -->|"Yes"| ACT30["REDIRECT\naddOrReplaceParams: udm=14"]
     P30 -->|"No"| PASS["Allow Normal Request"]
@@ -110,8 +114,11 @@ flowchart TD
 
 ### Formal Loop-Freedom Proof
 1. Any redirect emitted by **Priority 55, 50, or 45** removes `udm=50` (replacing it with `udm=14` or removing `udm`) and rewrites `/ai` or `/aimode` to `/search` (Rule 111) or `/` (Rule 112). Therefore, on the redirected request, Rules `101`, `102`, `110`, `111`, and `112` **cannot match again**.
-2. If `forceWebOnlySearch === true`, the redirected `/search` request has `udm=14` (or `/search?q=...` gets `udm=14` from Priority 30). On the subsequent load, **Priority 40 (`allow`)** matches `udm=` and terminates rule evaluation before Priority 30.
-3. Therefore, every URL converges in **at most 1–2 redirect hops** (2 hops only in the case where an unhandled queryless/subpath variant settles cleanly via Rule 112 → `/` or `q=` → `udm=14`). Zero infinite loops are mathematically possible. (In-page `history.pushState` / `popstate` navigations into AI Mode are mirrored in `src/shared/ai-mode-url.ts` so SPA switches follow the same transform.)
+2. If `forceWebOnlySearch === true`, the redirected `/search` request has `udm=14` (or `/search?q=...` gets `udm=14` from Priority 30). On the subsequent load, **Priority 40 (`allow`)** matches `udm=14` and terminates rule evaluation before Priority 30.
+3. Rule `121` removes every `udm`, so it can't match twice. Rules `140`–`143` leave only `udm=14` or no `udm`/`tbm`, neither of which is a hideable tab, so they can't match again either.
+4. Therefore, every URL converges in **at most 1–2 redirect hops** (2 hops only in the case where an unhandled queryless/subpath variant settles cleanly via Rule 112 → `/` or `q=` → `udm=14`). Zero infinite loops are mathematically possible. (In-page `history.pushState` / `popstate` navigations into AI Mode are mirrored in `src/shared/ai-mode-url.ts` so SPA switches follow the same transform; `cleanHiddenTabUrl()` in `src/shared/search-tabs.ts` does the same for hidden tabs.)
+
+**Chrome's regex memory limit:** Chrome refuses a `regexFilter` whose compiled form is too large, and `updateDynamicRules()` then installs none of the new rules. That is why the allowlist is three rules (`120`, `122`, `123`). Test B-25 checks every pattern with `isRegexSupported()`.
 
 ---
 

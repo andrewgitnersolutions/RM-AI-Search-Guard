@@ -23,6 +23,20 @@ var FEATURE_TOGGLE_KEYS = [
   "forceWebOnlySearch",
   "hideAuxiliaryAiFeatures"
 ];
+var TAB_TOGGLE_KEYS = [
+  "hideForumsTab",
+  "hideShortVideosTab",
+  "hideShoppingTab",
+  "hideVideosTab"
+];
+var TAB_TOGGLE_DEFAULTS = {
+  hideForumsTab: false,
+  hideShortVideosTab: false,
+  hideShoppingTab: false,
+  hideVideosTab: false
+};
+var ALL_TOGGLE_KEYS = [...FEATURE_TOGGLE_KEYS, ...TAB_TOGGLE_KEYS];
+var TOGGLE_DEFAULTS = { ...STRICT_LOCKDOWN_TOGGLES, ...TAB_TOGGLE_DEFAULTS };
 var GRADE_BAND_PRESETS = {
   "K-2": {
     label: "Grades K–2",
@@ -273,7 +287,7 @@ function parsePolicy(managedRaw, localRaw, now = /* @__PURE__ */ new Date(), ins
       code: "WARN_NO_MANAGED_POLICY",
       detail: "chrome.storage.managed returned no policy keys"
     });
-    const toggles2 = { ...STRICT_LOCKDOWN_TOGGLES };
+    const toggles2 = { ...TOGGLE_DEFAULTS };
     if (!isUnlockableInstall(installType)) {
       const policy3 = {
         ...toggles2,
@@ -289,7 +303,7 @@ function parsePolicy(managedRaw, localRaw, now = /* @__PURE__ */ new Date(), ins
     let gradeBand2 = "Unassigned";
     let appliedLocalOverride = false;
     if (localRaw !== null && localRaw !== void 0 && typeof localRaw === "object") {
-      for (const key of FEATURE_TOGGLE_KEYS) {
+      for (const key of ALL_TOGGLE_KEYS) {
         if (typeof localRaw[key] === "boolean") {
           toggles2[key] = localRaw[key];
           appliedLocalOverride = true;
@@ -313,15 +327,15 @@ function parsePolicy(managedRaw, localRaw, now = /* @__PURE__ */ new Date(), ins
     return { policy: policy2, errors };
   }
   const invalidFields = [];
-  const toggles = { ...STRICT_LOCKDOWN_TOGGLES };
-  for (const key of FEATURE_TOGGLE_KEYS) {
+  const toggles = { ...TOGGLE_DEFAULTS };
+  for (const key of ALL_TOGGLE_KEYS) {
     if (key in managedRaw && managedRaw[key] !== void 0) {
       const rawValue = managedRaw[key];
       if (typeof rawValue === "boolean") {
         toggles[key] = rawValue;
       } else {
         invalidFields.push(key);
-        toggles[key] = STRICT_LOCKDOWN_TOGGLES[key];
+        toggles[key] = TOGGLE_DEFAULTS[key];
       }
     }
   }
@@ -369,6 +383,11 @@ function formatAdminConsolePolicyJson(config) {
     forceWebOnlySearch: { Value: Boolean(config.forceWebOnlySearch) },
     hideAuxiliaryAiFeatures: { Value: Boolean(config.hideAuxiliaryAiFeatures) }
   };
+  for (const key of TAB_TOGGLE_KEYS) {
+    if (config[key]) {
+      formatted[key] = { Value: true };
+    }
+  }
   if (config.extraHideSelectors) {
     const extraValue = {};
     for (const category of EXTRA_SELECTOR_CATEGORIES) {
@@ -498,16 +517,20 @@ var TOGGLE_LABELS = {
   hideAiModeUi: "Hide AI Mode Buttons & Tabs",
   blockAiModeNavigation: "Block & Redirect AI Mode URLs",
   forceWebOnlySearch: "Force Web-Only Search (udm=14)",
-  hideAuxiliaryAiFeatures: "Hide Auxiliary AI (Labs / Lens / Follow-Ups)"
+  hideAuxiliaryAiFeatures: "Hide Auxiliary AI (Labs / Lens / Follow-Ups)",
+  hideForumsTab: "Hide Forums Tab",
+  hideShortVideosTab: "Hide Short Videos Tab",
+  hideShoppingTab: "Hide Shopping Tab",
+  hideVideosTab: "Hide Videos Tab"
 };
 var mountInstanceCounter = 0;
 function createDefaultBandStates() {
   return {
-    "K-2": { ...GRADE_BAND_PRESETS["K-2"].toggles },
-    "3-5": { ...GRADE_BAND_PRESETS["3-5"].toggles },
-    "6-8": { ...GRADE_BAND_PRESETS["6-8"].toggles },
-    "9-12": { ...GRADE_BAND_PRESETS["9-12"].toggles },
-    Staff: { ...GRADE_BAND_PRESETS.Staff.toggles }
+    "K-2": { ...GRADE_BAND_PRESETS["K-2"].toggles, ...TAB_TOGGLE_DEFAULTS },
+    "3-5": { ...GRADE_BAND_PRESETS["3-5"].toggles, ...TAB_TOGGLE_DEFAULTS },
+    "6-8": { ...GRADE_BAND_PRESETS["6-8"].toggles, ...TAB_TOGGLE_DEFAULTS },
+    "9-12": { ...GRADE_BAND_PRESETS["9-12"].toggles, ...TAB_TOGGLE_DEFAULTS },
+    Staff: { ...GRADE_BAND_PRESETS.Staff.toggles, ...TAB_TOGGLE_DEFAULTS }
   };
 }
 function createDefaultExtraRawStates() {
@@ -710,7 +733,13 @@ function mountPolicyGenerator(container, options) {
     togglesContainer.className = "band-toggles";
     const toggleInputs = {};
     const toggleItems = {};
-    for (const key of FEATURE_TOGGLE_KEYS) {
+    for (const key of ALL_TOGGLE_KEYS) {
+      if (key === TAB_TOGGLE_KEYS[0]) {
+        const tabsHint = document.createElement("p");
+        tabsHint.className = "field-hint";
+        tabsHint.textContent = "Optional: hide search tabs. Off by default, and only added to the JSON when on.";
+        togglesContainer.append(tabsHint);
+      }
       const item = document.createElement("div");
       item.className = "band-toggle-item";
       const inputId = `${idPrefix}-${band}-${key}`;
@@ -911,7 +940,7 @@ function mountPolicyGenerator(container, options) {
   function renderBandCard(band) {
     const refs = cardRefs[band];
     const toggles = bandStates[band];
-    for (const key of FEATURE_TOGGLE_KEYS) {
+    for (const key of ALL_TOGGLE_KEYS) {
       refs.toggleInputs[key].checked = toggles[key];
       if (key !== "masterEnabled") {
         refs.toggleItems[key].classList.toggle("band-toggle-item-paused", !toggles.masterEnabled);
@@ -1014,6 +1043,10 @@ function buildZeroPiiDiagnosticBundle(snapshot) {
       blockAiModeNavigation: policy.blockAiModeNavigation,
       forceWebOnlySearch: policy.forceWebOnlySearch,
       hideAuxiliaryAiFeatures: policy.hideAuxiliaryAiFeatures,
+      hideForumsTab: policy.hideForumsTab,
+      hideShortVideosTab: policy.hideShortVideosTab,
+      hideShoppingTab: policy.hideShoppingTab,
+      hideVideosTab: policy.hideVideosTab,
       extraHideSelectors: {
         overview: [...policy.extraHideSelectors?.overview ?? []],
         aimode: [...policy.extraHideSelectors?.aimode ?? []],
@@ -1097,7 +1130,7 @@ async function fetchDiagnosticSnapshot() {
     }
   }
   const parsed = parsePolicy(managedRaw, localRaw);
-  const version = typeof chrome !== "undefined" && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : "1.0.1";
+  const version = typeof chrome !== "undefined" && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : "1.0.2";
   return {
     policy: parsed.policy,
     telemetry,
@@ -1206,7 +1239,7 @@ async function bootOptionsPage() {
   const statusSaveFeedback = document.getElementById("status-save-feedback");
   const lockBadges = Array.from(document.querySelectorAll("[data-lock-badge]"));
   const toggleInputs = {};
-  for (const key of FEATURE_TOGGLE_KEYS) {
+  for (const key of ALL_TOGGLE_KEYS) {
     toggleInputs[key] = document.getElementById(`toggle-${key}`);
   }
   const metricEls = {
@@ -1362,7 +1395,7 @@ async function bootOptionsPage() {
     if (resetLockedNote) {
       resetLockedNote.hidden = !policy.isManaged;
     }
-    for (const key of FEATURE_TOGGLE_KEYS) {
+    for (const key of ALL_TOGGLE_KEYS) {
       const input = toggleInputs[key];
       if (!input) continue;
       input.checked = policy[key];
@@ -1437,7 +1470,7 @@ async function bootOptionsPage() {
       }
     });
   }
-  for (const key of FEATURE_TOGGLE_KEYS) {
+  for (const key of ALL_TOGGLE_KEYS) {
     const input = toggleInputs[key];
     if (!input) continue;
     input.addEventListener("change", () => {

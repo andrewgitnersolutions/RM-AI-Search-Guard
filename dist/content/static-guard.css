@@ -267,7 +267,8 @@ html[data-rmsg-hide-aux="1"]:lang(es) [aria-label*="Haz una pregunta" i]:not([na
    also sets an inline display:none and undoes it when the policy turns the category off. */
 html[data-rmsg-hide-overviews="1"] [data-rmsg-hidden="overview"],
 html[data-rmsg-hide-aimode="1"] [data-rmsg-hidden="aimode"],
-html[data-rmsg-hide-aux="1"] [data-rmsg-hidden="aux"] {
+html[data-rmsg-hide-aux="1"] [data-rmsg-hidden="aux"],
+html[data-rmsg-hide-tabs="1"] [data-rmsg-hidden="tabs"] {
   display: none !important;
   visibility: hidden !important;
   height: 0 !important;

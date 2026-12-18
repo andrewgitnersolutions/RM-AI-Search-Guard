@@ -18,12 +18,16 @@
         <a id="labs" href="https://labs.google.com/search">Search Labs</a>
       </form>
     </div>
-    <div id="top_nav">
+    <div id="top_nav" role="navigation">
       <div role="list" id="nav-list">
         <div role="listitem" id="tab-all"><a href="/search?q=x">All</a></div>
         <div role="listitem" id="tab-aimode"><a href="/search?q=x&amp;udm=50"><span>AI Mode</span></a></div>
         <div role="listitem" id="tab-images"><a href="/search?q=x&amp;udm=2">Images</a></div>
         <div role="listitem" id="tab-news"><a href="/search?q=x&amp;tbm=nws">News</a></div>
+        <div role="listitem" id="tab-videos"><a href="/search?sca_esv=1&amp;q=x&amp;udm=vids">Videos</a></div>
+        <div role="listitem" id="tab-short"><a href="/search?sca_esv=1&amp;q=x&amp;udm=short_vids">Short videos</a></div>
+        <div role="listitem" id="tab-forums"><a href="/search?sca_esv=1&amp;q=x&amp;udm=forums">Forums</a></div>
+        <div role="listitem" id="tab-shopping"><a href="/search?sca_esv=1&amp;q=x&amp;udm=28">Shopping</a></div>
       </div>
     </div>
     <div id="cnt">
@@ -44,6 +48,9 @@
               <div class="g" id="r1"><a href="https://example.com/1"><h3 class="LC20lb">Result one</h3></a></div>
               <div class="g" id="r2"><a href="https://example.com/2"><h3 class="LC20lb">Result two</h3></a></div>
               <div class="g" id="r3"><a href="https://example.com/3"><h3 class="LC20lb">Result three</h3></a></div>
+              <!-- Not tabs: a result titled like one, and Google's own in-results link to the Videos tab. -->
+              <div class="g" id="r-forums"><a href="https://example.com/search?udm=forums"><h3 class="LC20lb">Forums</h3></a></div>
+              <div id="view-all-videos"><a href="/search?q=x&amp;udm=vids">View all</a></div>
               <div class="related-question-pair" id="paa-ai"><span>AI-generated</span><span>Why is the sky blue?</span></div>
               <div class="related-question-pair" id="paa-normal"><span>What is photosynthesis?</span></div>
               <div class="g" id="r4"><a href="https://example.com/4"><h3 class="LC20lb">Result four</h3></a></div>

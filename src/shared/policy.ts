@@ -3,16 +3,17 @@
  * Admin Console JSON for the generator.
  * Runs in: every bundle. All copies come from this one file.
  * Must never: read storage itself (callers pass raw data in) or relax a toggle on bad input.
- * Invalid managed values fail closed to the strict defaults and are listed in invalidFields.
+ * Invalid managed values fall back to TOGGLE_DEFAULTS (protections on, optional tab toggles off)
+ * and are listed in invalidFields.
  * Shared with: background/service-worker.ts, content/content.ts, ui/popup.ts, ui/options.ts,
  * ui/policy-generator-core.ts.
  */
 
-import { EXTRA_SELECTOR_CATEGORIES, FEATURE_TOGGLE_KEYS, MAX_EXTRA_SELECTORS_PER_CATEGORY, MAX_EXTRA_SELECTOR_LENGTH, STRICT_LOCKDOWN_TOGGLES, VALID_GRADE_BANDS, createEmptyExtraHideSelectors } from "./defaults";
-import type { EffectivePolicy, ExtraHideSelectors, ExtraSelectorCategory, GradeBand, InstallType, PolicyError, RawRecord, Toggles } from "./types";
+import { ALL_TOGGLE_KEYS, EXTRA_SELECTOR_CATEGORIES, MAX_EXTRA_SELECTORS_PER_CATEGORY, MAX_EXTRA_SELECTOR_LENGTH, TAB_TOGGLE_KEYS, TOGGLE_DEFAULTS, VALID_GRADE_BANDS, createEmptyExtraHideSelectors } from "./defaults";
+import type { EffectivePolicy, ExtraHideSelectors, ExtraSelectorCategory, GradeBand, InstallType, PolicyError, PolicyToggles, RawRecord, TabToggleKey } from "./types";
 
-/** Generator input: a grade band (possibly invalid), six toggles, and optional hotfix selectors. */
-export interface PolicyDraft extends Partial<Toggles> {
+/** Generator input: a grade band (possibly invalid), six protections, optional tab toggles and hotfix selectors. */
+export interface PolicyDraft extends Partial<PolicyToggles> {
   gradeBand: unknown;
   extraHideSelectors?: Partial<Record<ExtraSelectorCategory, string[]>>;
 }
@@ -97,7 +98,8 @@ export function parseExtraHideSelectors(raw: unknown): { value: ExtraHideSelecto
 /**
  * Resolve the effective policy from raw managed and local storage data.
  * With managed keys, local overrides are ignored and each invalid value falls back to its
- * strict default. With no managed keys, the install type decides (BP-01): a normal or
+ * default: on for protections, off for the optional tab toggles.
+ * With no managed keys, the install type decides (BP-01): a normal or
  * development install is unlocked and local test overrides apply; any other install,
  * including a missing installType, gets locked strict defaults ("admin-no-policy").
  * @param managedRaw - Raw chrome.storage.managed object (or null).
@@ -122,7 +124,7 @@ export function parsePolicy(
       code: "WARN_NO_MANAGED_POLICY",
       detail: "chrome.storage.managed returned no policy keys"
     });
-    const toggles = { ...STRICT_LOCKDOWN_TOGGLES };
+    const toggles = { ...TOGGLE_DEFAULTS };
     if (!isUnlockableInstall(installType)) {
       // Force-installed (or unknown) with no usable policy: lock strict defaults and ignore any
       // stale rmsg_local_overrides, so a student can't use test mode to switch protection off.
@@ -140,7 +142,7 @@ export function parsePolicy(
     let gradeBand: GradeBand = "Unassigned";
     let appliedLocalOverride = false;
     if (localRaw !== null && localRaw !== void 0 && typeof localRaw === "object") {
-      for (const key of FEATURE_TOGGLE_KEYS) {
+      for (const key of ALL_TOGGLE_KEYS) {
         if (typeof localRaw[key] === "boolean") {
           toggles[key] = localRaw[key];
           appliedLocalOverride = true;
@@ -164,15 +166,15 @@ export function parsePolicy(
     return { policy, errors };
   }
   const invalidFields: string[] = [];
-  const toggles = { ...STRICT_LOCKDOWN_TOGGLES };
-  for (const key of FEATURE_TOGGLE_KEYS) {
+  const toggles = { ...TOGGLE_DEFAULTS };
+  for (const key of ALL_TOGGLE_KEYS) {
     if (key in managedRaw && managedRaw[key] !== void 0) {
       const rawValue = managedRaw[key];
       if (typeof rawValue === "boolean") {
         toggles[key] = rawValue;
       } else {
         invalidFields.push(key);
-        toggles[key] = STRICT_LOCKDOWN_TOGGLES[key];
+        toggles[key] = TOGGLE_DEFAULTS[key];
       }
     }
   }
@@ -213,8 +215,9 @@ export function parsePolicy(
 
 /**
  * Wrap a generator config in Admin Console {"key": {"Value": …}} form.
- * Emits extraHideSelectors only when at least one category has a non-empty selector.
- * @param config - Grade band, six feature toggles, and optional hotfix selectors.
+ * Emits extraHideSelectors only when at least one category has a non-empty selector, and a tab
+ * toggle only when it is on (off is the default).
+ * @param config - Grade band, six feature toggles, tab toggles, and optional hotfix selectors.
  * @returns Policy object ready to paste into the Admin Console. Coerces toggles with Boolean() and
  * skips non-string or blank extra selectors; never throws.
  */
@@ -228,7 +231,7 @@ export function formatAdminConsolePolicyJson(config: PolicyDraft) {
     forceWebOnlySearch: { Value: boolean };
     hideAuxiliaryAiFeatures: { Value: boolean };
     extraHideSelectors?: { Value: Partial<Record<ExtraSelectorCategory, string[]>> };
-  } = {
+  } & Partial<Record<TabToggleKey, { Value: boolean }>> = {
     gradeBand: { Value: config.gradeBand },
     masterEnabled: { Value: Boolean(config.masterEnabled) },
     hideAiOverviews: { Value: Boolean(config.hideAiOverviews) },
@@ -237,6 +240,11 @@ export function formatAdminConsolePolicyJson(config: PolicyDraft) {
     forceWebOnlySearch: { Value: Boolean(config.forceWebOnlySearch) },
     hideAuxiliaryAiFeatures: { Value: Boolean(config.hideAuxiliaryAiFeatures) }
   };
+  for (const key of TAB_TOGGLE_KEYS) {
+    if (config[key]) {
+      formatted[key] = { Value: true };
+    }
+  }
   if (config.extraHideSelectors) {
     const extraValue: Partial<Record<ExtraSelectorCategory, string[]>> = {};
     for (const category of EXTRA_SELECTOR_CATEGORIES) {

@@ -73,6 +73,20 @@
     "forceWebOnlySearch",
     "hideAuxiliaryAiFeatures"
   ];
+  var TAB_TOGGLE_KEYS = [
+    "hideForumsTab",
+    "hideShortVideosTab",
+    "hideShoppingTab",
+    "hideVideosTab"
+  ];
+  var TAB_TOGGLE_DEFAULTS = {
+    hideForumsTab: false,
+    hideShortVideosTab: false,
+    hideShoppingTab: false,
+    hideVideosTab: false
+  };
+  var ALL_TOGGLE_KEYS = [...FEATURE_TOGGLE_KEYS, ...TAB_TOGGLE_KEYS];
+  var TOGGLE_DEFAULTS = { ...STRICT_LOCKDOWN_TOGGLES, ...TAB_TOGGLE_DEFAULTS };
   var STORAGE_KEYS = {
     LOCAL_OVERRIDES: "rmsg_local_overrides",
     TELEMETRY: "rmsg_telemetry",
@@ -151,7 +165,7 @@
         code: "WARN_NO_MANAGED_POLICY",
         detail: "chrome.storage.managed returned no policy keys"
       });
-      const toggles2 = { ...STRICT_LOCKDOWN_TOGGLES };
+      const toggles2 = { ...TOGGLE_DEFAULTS };
       if (!isUnlockableInstall(installType)) {
         const policy3 = {
           ...toggles2,
@@ -167,7 +181,7 @@
       let gradeBand2 = "Unassigned";
       let appliedLocalOverride = false;
       if (localRaw !== null && localRaw !== void 0 && typeof localRaw === "object") {
-        for (const key of FEATURE_TOGGLE_KEYS) {
+        for (const key of ALL_TOGGLE_KEYS) {
           if (typeof localRaw[key] === "boolean") {
             toggles2[key] = localRaw[key];
             appliedLocalOverride = true;
@@ -191,15 +205,15 @@
       return { policy: policy2, errors };
     }
     const invalidFields = [];
-    const toggles = { ...STRICT_LOCKDOWN_TOGGLES };
-    for (const key of FEATURE_TOGGLE_KEYS) {
+    const toggles = { ...TOGGLE_DEFAULTS };
+    for (const key of ALL_TOGGLE_KEYS) {
       if (key in managedRaw && managedRaw[key] !== void 0) {
         const rawValue = managedRaw[key];
         if (typeof rawValue === "boolean") {
           toggles[key] = rawValue;
         } else {
           invalidFields.push(key);
-          toggles[key] = STRICT_LOCKDOWN_TOGGLES[key];
+          toggles[key] = TOGGLE_DEFAULTS[key];
         }
       }
     }
@@ -236,6 +250,72 @@
       evaluatedAt
     };
     return { policy, errors };
+  }
+
+  // src/shared/search-tabs.ts
+  var SEARCH_TABS = [
+    { key: "hideForumsTab", ruleId: 140, udm: ["forums", "18"], tbm: [] },
+    { key: "hideShortVideosTab", ruleId: 141, udm: ["short_vids", "39"], tbm: [] },
+    { key: "hideShoppingTab", ruleId: 142, udm: ["28"], tbm: ["shop"] },
+    { key: "hideVideosTab", ruleId: 143, udm: ["vids", "7"], tbm: ["vid"] }
+  ];
+  var WEB_ONLY_ALLOWED_UDM = [
+    "web",
+    "books",
+    "1",
+    "2",
+    "12",
+    "14",
+    "36",
+    ...SEARCH_TABS.flatMap((tab) => tab.udm)
+  ];
+  var WEB_ONLY_ALLOWED_TBM = [
+    "isch",
+    "nws",
+    "bks",
+    ...SEARCH_TABS.flatMap((tab) => tab.tbm)
+  ];
+  function getHiddenTabs(policy) {
+    if (!policy.masterEnabled) {
+      return [];
+    }
+    return SEARCH_TABS.filter((tab) => policy[tab.key] === true);
+  }
+  function matchTabUrl(href, tabs, base) {
+    if (tabs.length === 0) {
+      return null;
+    }
+    let url;
+    try {
+      url = new URL(href, base);
+    } catch {
+      return null;
+    }
+    if (url.protocol !== "https:" || url.hostname !== "www.google.com" && url.hostname !== "google.com") {
+      return null;
+    }
+    if (!["/search", "/webhp", "/"].includes(url.pathname.toLowerCase())) {
+      return null;
+    }
+    const udm = url.searchParams.getAll("udm").map((v) => v.toLowerCase());
+    const tbm = url.searchParams.getAll("tbm").map((v) => v.toLowerCase());
+    const opens = tabs.some((tab) => udm.some((v) => tab.udm.includes(v)) || tbm.some((v) => tab.tbm.includes(v)));
+    return opens ? url : null;
+  }
+  function cleanHiddenTabUrl(href, policy) {
+    const url = matchTabUrl(href, getHiddenTabs(policy));
+    if (!url) {
+      return null;
+    }
+    url.pathname = "/search";
+    url.hash = "";
+    url.searchParams.delete("tbm");
+    if (policy.forceWebOnlySearch) {
+      url.searchParams.set("udm", "14");
+    } else {
+      url.searchParams.delete("udm");
+    }
+    return url.href;
   }
 
   // src/shared/storage.ts
@@ -413,6 +493,12 @@
         aiAttributionMarkers: localized(google_dom_default.auxiliaryAi.aiAttributionMarkers)
       }
     },
+    // FRAGILE(google-dom, last verified 2026-12-18): result-type tabs are links in [role="listitem"]
+    // inside a [role="navigation"]. #top_nav is the older container, kept as a fallback.
+    searchTabs: {
+      linkSelector: '[role="navigation"] [role="listitem"] a[href], #top_nav [role="listitem"] a[href]',
+      itemAncestor: '[role="listitem"]'
+    },
     tier2: {
       aiOverviews: values(google_dom_default.aiOverviews.tier2),
       aiModeUi: values(google_dom_default.aiModeUi.tier2),
@@ -579,7 +665,7 @@
       }
     }
     try {
-      const threshold = category === "overview" || category === "aimode" ? SELECTORS.safetyGuard.overviewOrganicResultThreshold : SELECTORS.safetyGuard.organicResultThreshold;
+      const threshold = category === "overview" || category === "aimode" || category === "tabs" ? SELECTORS.safetyGuard.overviewOrganicResultThreshold : SELECTORS.safetyGuard.organicResultThreshold;
       if (threshold <= 1) {
         if (el.querySelector(SELECTORS.safetyGuard.organicResultSelector) !== null) {
           return true;
@@ -612,11 +698,13 @@
       syncRootPolicyAttr(root, "data-rmsg-hide-overviews", false);
       syncRootPolicyAttr(root, "data-rmsg-hide-aimode", false);
       syncRootPolicyAttr(root, "data-rmsg-hide-aux", false);
+      syncRootPolicyAttr(root, "data-rmsg-hide-tabs", false);
       return;
     }
     syncRootPolicyAttr(root, "data-rmsg-hide-overviews", policy.hideAiOverviews);
     syncRootPolicyAttr(root, "data-rmsg-hide-aimode", policy.hideAiModeUi);
     syncRootPolicyAttr(root, "data-rmsg-hide-aux", policy.hideAuxiliaryAiFeatures);
+    syncRootPolicyAttr(root, "data-rmsg-hide-tabs", getHiddenTabs(policy).length > 0);
   }
   var savedInlineDisplay = /* @__PURE__ */ new WeakMap();
   var ownedHiddenCategories = /* @__PURE__ */ new Map();
@@ -655,9 +743,9 @@
     el.removeAttribute("data-rmsg-prev-display");
     el.removeAttribute("data-rmsg-prev-display-priority");
   }
-  var ALL_HIDDEN_CATEGORIES_SELECTOR = '[data-rmsg-hidden="overview"], [data-rmsg-hidden="aimode"], [data-rmsg-hidden="aux"]';
+  var ALL_HIDDEN_CATEGORIES_SELECTOR = '[data-rmsg-hidden="overview"], [data-rmsg-hidden="aimode"], [data-rmsg-hidden="aux"], [data-rmsg-hidden="tabs"]';
   var ALL_ACTIVE_HIDDEN_FILTER = {
-    categories: /* @__PURE__ */ new Set(["overview", "aimode", "aux"]),
+    categories: /* @__PURE__ */ new Set(["overview", "aimode", "aux", "tabs"]),
     selector: ALL_HIDDEN_CATEGORIES_SELECTOR
   };
   function getActiveHiddenFilter(policy) {
@@ -680,6 +768,10 @@
     if (policy.hideAuxiliaryAiFeatures) {
       categories.add("aux");
       parts.push('[data-rmsg-hidden="aux"]');
+    }
+    if (getHiddenTabs(policy).length > 0) {
+      categories.add("tabs");
+      parts.push('[data-rmsg-hidden="tabs"]');
     }
     return { categories, selector: parts.join(", ") };
   }
@@ -1004,6 +1096,20 @@
     }
     return candidates;
   }
+  function collectTabCandidates(doc, errors, tabs, guardCache, activeHidden = ALL_ACTIVE_HIDDEN_FILTER) {
+    const candidates = [];
+    if (tabs.length === 0) {
+      return candidates;
+    }
+    for (const link of safeQueryAll(doc, SELECTORS.searchTabs.linkSelector, errors)) {
+      if (isAlreadyHidden(link, activeHidden) || !matchTabUrl(link.getAttribute("href") ?? "", tabs, doc.baseURI)) {
+        continue;
+      }
+      const slot = link.closest(SELECTORS.searchTabs.itemAncestor);
+      candidates.push(slot && !isUnsafeToHide(slot, doc, "tabs", guardCache) ? slot : link);
+    }
+    return candidates;
+  }
   function isElementVisible(el, activeHidden = ALL_ACTIVE_HIDDEN_FILTER) {
     if (!el.isConnected || isAlreadyHidden(el, activeHidden)) {
       return false;
@@ -1083,6 +1189,19 @@
     }
     if (policy.hideAuxiliaryAiFeatures) {
       restoreUnsafeHiddenElements("aux", doc, errors, reportedUnsafe, guardCache);
+    }
+    const hiddenTabs = getHiddenTabs(policy);
+    if (hiddenTabs.length > 0) {
+      restoreUnsafeHiddenElements("tabs", doc, errors, reportedUnsafe, guardCache);
+      processCategoryCandidates(
+        collectTabCandidates(doc, errors, hiddenTabs, guardCache, activeHidden),
+        "tabs",
+        doc,
+        errors,
+        reportedUnsafe,
+        guardCache,
+        activeHidden
+      );
     }
     if (policy.hideAiOverviews) {
       const overviewCandidates = collectAiOverviewCandidates(
@@ -1357,11 +1476,11 @@
   }
   var AI_MODE_REDIRECT_COOLDOWN_MS = 1e3;
   var lastAiModeRedirectAt = -Infinity;
-  function checkAiModeUrl() {
+  function checkBlockedUrl() {
     if (!currentPolicy) {
       return false;
     }
-    const clean = cleanAiModeUrl(window.location.href, currentPolicy);
+    const clean = cleanAiModeUrl(window.location.href, currentPolicy) ?? cleanHiddenTabUrl(window.location.href, currentPolicy);
     if (clean === null) {
       lastAiModeRedirectAt = -Infinity;
       return false;
@@ -1382,7 +1501,7 @@
     cancelScheduledSweep();
     lastSweepAt = Date.now();
     applyPolicyAttributes(document, currentPolicy);
-    if (checkAiModeUrl()) {
+    if (checkBlockedUrl()) {
       return;
     }
     const pageKey = computeOpaquePageKey();
@@ -1463,7 +1582,7 @@
       rootObserver.observe(document.documentElement, {
         childList: true,
         attributes: true,
-        attributeFilter: ["data-rmsg-hide-overviews", "data-rmsg-hide-aimode", "data-rmsg-hide-aux", "lang"]
+        attributeFilter: ["data-rmsg-hide-overviews", "data-rmsg-hide-aimode", "data-rmsg-hide-aux", "data-rmsg-hide-tabs", "lang"]
       });
     }
     if (document.body && document.body !== observedBody) {
@@ -1521,6 +1640,9 @@
     if (!policy.hideAuxiliaryAiFeatures || auxExtraChanged) {
       unhideCategoryElements(document, "aux");
     }
+    if (TAB_TOGGLE_KEYS.some((key) => previousPolicy?.[key] !== policy[key])) {
+      unhideCategoryElements(document, "tabs");
+    }
     attachMutationObserver();
     if ((overviewExtraChanged || aimodeExtraChanged || auxExtraChanged) && document.body) {
       runSweepNow();
@@ -1553,7 +1675,7 @@
       return null;
     }
     applyEffectivePolicy(policy);
-    checkAiModeUrl();
+    checkBlockedUrl();
     return policy;
   }
   async function bootstrapContentGuard() {
@@ -1593,10 +1715,10 @@
     handleRedirectHashTelemetry();
   });
   window.addEventListener("popstate", () => {
-    checkAiModeUrl();
+    checkBlockedUrl();
   });
   window.addEventListener("pageshow", () => {
-    checkAiModeUrl();
+    checkBlockedUrl();
   });
   window.addEventListener("pagehide", () => {
     flushPendingMetrics(false);
@@ -1611,7 +1733,7 @@
   var navigationApi = window.navigation;
   if (navigationApi && typeof navigationApi.addEventListener === "function") {
     navigationApi.addEventListener("navigatesuccess", () => {
-      checkAiModeUrl();
+      checkBlockedUrl();
     });
   }
   void ensureMetricsResetEpoch();

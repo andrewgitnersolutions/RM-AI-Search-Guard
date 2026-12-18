@@ -22,7 +22,7 @@
           <p class="brand-subtitle">Enterprise K-12 Google Search Protection, Diagnostics &amp; Admin Policy Hub</p>
         </div>
       </div>
-      <span id="ext-version-badge" class="rm-pill rm-pill-header">v1.0.1</span>
+      <span id="ext-version-badge" class="rm-pill rm-pill-header">v1.0.2</span>
     </div>
   </header>
 
@@ -136,7 +136,7 @@
                   <div class="toggle-row-main">
                     <div class="toggle-row-copy">
                       <label for="toggle-forceWebOnlySearch" class="toggle-row-label">Force Classic Web-Only Search (udm=14)</label>
-                      <p id="desc-forceWebOnlySearch" class="toggle-row-desc">Redirect standard Google searches to classic Web-only results (udm=14) while preserving Images, Videos, Shopping, and News tabs.</p>
+                      <p id="desc-forceWebOnlySearch" class="toggle-row-desc">Redirect standard Google searches to classic Web-only results (udm=14) while preserving the Images, Videos, Short videos, Forums, Shopping, News and Books tabs.</p>
                     </div>
                     <div class="toggle-row-control">
                       <span class="lock-indicator" data-lock-badge hidden>Locked</span>
@@ -157,6 +157,65 @@
                     <div class="toggle-row-control">
                       <span class="lock-indicator" data-lock-badge hidden>Locked</span>
                       <input type="checkbox" role="switch" class="rm-switch" id="toggle-hideAuxiliaryAiFeatures" data-toggle-key="hideAuxiliaryAiFeatures" aria-describedby="desc-hideAuxiliaryAiFeatures">
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </fieldset>
+
+            <h3 id="tab-toggles-heading" class="rm-section-title mt-sm">Search Tabs (Optional)</h3>
+            <p id="tab-toggles-subtitle" class="rm-section-subtitle">Off by default. These hide a tab, not the content: forum pages and videos can still appear in ordinary results.</p>
+            <fieldset aria-labelledby="tab-toggles-heading" aria-describedby="tab-toggles-subtitle">
+              <legend class="visually-hidden">Optional Search Tab Controls</legend>
+              <div class="toggle-list">
+                <div class="toggle-row">
+                  <div class="toggle-row-main">
+                    <div class="toggle-row-copy">
+                      <label for="toggle-hideForumsTab" class="toggle-row-label">Hide Forums Tab</label>
+                      <p id="desc-hideForumsTab" class="toggle-row-desc">Hide the Forums tab and send its direct links to ordinary results for the same search.</p>
+                    </div>
+                    <div class="toggle-row-control">
+                      <span class="lock-indicator" data-lock-badge hidden>Locked</span>
+                      <input type="checkbox" role="switch" class="rm-switch" id="toggle-hideForumsTab" data-toggle-key="hideForumsTab" aria-describedby="desc-hideForumsTab">
+                    </div>
+                  </div>
+                </div>
+
+                <div class="toggle-row">
+                  <div class="toggle-row-main">
+                    <div class="toggle-row-copy">
+                      <label for="toggle-hideShortVideosTab" class="toggle-row-label">Hide Short Videos Tab</label>
+                      <p id="desc-hideShortVideosTab" class="toggle-row-desc">Hide the Short videos tab and send its direct links to ordinary results for the same search.</p>
+                    </div>
+                    <div class="toggle-row-control">
+                      <span class="lock-indicator" data-lock-badge hidden>Locked</span>
+                      <input type="checkbox" role="switch" class="rm-switch" id="toggle-hideShortVideosTab" data-toggle-key="hideShortVideosTab" aria-describedby="desc-hideShortVideosTab">
+                    </div>
+                  </div>
+                </div>
+
+                <div class="toggle-row">
+                  <div class="toggle-row-main">
+                    <div class="toggle-row-copy">
+                      <label for="toggle-hideShoppingTab" class="toggle-row-label">Hide Shopping Tab</label>
+                      <p id="desc-hideShoppingTab" class="toggle-row-desc">Hide the Shopping tab and send its direct links to ordinary results for the same search.</p>
+                    </div>
+                    <div class="toggle-row-control">
+                      <span class="lock-indicator" data-lock-badge hidden>Locked</span>
+                      <input type="checkbox" role="switch" class="rm-switch" id="toggle-hideShoppingTab" data-toggle-key="hideShoppingTab" aria-describedby="desc-hideShoppingTab">
+                    </div>
+                  </div>
+                </div>
+
+                <div class="toggle-row">
+                  <div class="toggle-row-main">
+                    <div class="toggle-row-copy">
+                      <label for="toggle-hideVideosTab" class="toggle-row-label">Hide Videos Tab</label>
+                      <p id="desc-hideVideosTab" class="toggle-row-desc">Hide the Videos tab and send its direct links to ordinary results for the same search.</p>
+                    </div>
+                    <div class="toggle-row-control">
+                      <span class="lock-indicator" data-lock-badge hidden>Locked</span>
+                      <input type="checkbox" role="switch" class="rm-switch" id="toggle-hideVideosTab" data-toggle-key="hideVideosTab" aria-describedby="desc-hideVideosTab">
                     </div>
                   </div>
                 </div>

@@ -823,3 +823,79 @@ equivalent("B-18", "Unsupported UI language (hl=fr): structural hiding still wor
     assert.equal(langEntries[0].count, 1, "unsupported language warning should log once per day across reloads");
     return { vis, langEntry: langEntries[0] };
   }), { bp: "BP-03" });
+
+const TAB_IDS = ["tab-videos", "tab-short", "tab-forums", "tab-shopping"];
+
+equivalent("B-23", "search tabs show by default; turning toggles on hides only those tabs at once, keeps results and other tabs, and turning them off restores them", (target) =>
+  withBrowser(target, async (b) => {
+    const page = await b.context.newPage();
+    await page.goto("https://www.google.com/search?q=x&udm=14");
+    await settle(page);
+    const byDefault = await visibilityById(page);
+    for (const id of TAB_IDS) assert.equal(byDefault[id], true, `${id} must show by default`);
+    await setOverrides(b, { hideForumsTab: true, hideShoppingTab: true });
+    await page.waitForFunction(() => !document.getElementById("tab-forums").checkVisibility());
+    const two = await visibilityById(page);
+    assert.deepEqual(TAB_IDS.map((id) => two[id]), [true, true, false, false]);
+    for (const id of [...MUST_STAY, "r-forums", "view-all-videos"]) assert.equal(two[id], true, `${id} should stay visible`);
+    await setOverrides(b, { hideForumsTab: false, hideShoppingTab: true, hideVideosTab: true, hideShortVideosTab: true });
+    await page.waitForFunction(() => document.getElementById("tab-forums").checkVisibility() && !document.getElementById("tab-short").checkVisibility());
+    const swapped = await visibilityById(page);
+    assert.deepEqual(TAB_IDS.map((id) => swapped[id]), [false, false, true, false]);
+    assert.equal(swapped["view-all-videos"], true, "links in the results are not tabs");
+    await setOverrides(b, { hideShoppingTab: false, hideVideosTab: false, hideShortVideosTab: false });
+    await page.waitForFunction(() => document.getElementById("tab-videos").checkVisibility());
+    const restored = await visibilityById(page);
+    for (const id of TAB_IDS) assert.equal(restored[id], true, `${id} restored`);
+    const log = (await readTelemetry(b.sw)).diagnosticLog.map((e) => e.code);
+    assert.ok(!log.includes("ERR_SAFETY_GUARD_TRIPPED") && !log.includes("ERR_DNR_SYNC_FAILED"), `unexpected diagnostics: ${log}`);
+    return { two, swapped };
+  }));
+
+equivalent("B-24", "Chromium applies the tab rules: word-form tabs survive Web-only, unknown and repeated udm go to Web, hidden tabs redirect with Web-only on and off, pushState included", (target) =>
+  withBrowser(target, async (b) => {
+    const page = await b.context.newPage();
+    const G = "https://www.google.com/search?q=x";
+    const visit = async (params) => {
+      await page.goto(`${G}&${params}`);
+      await settle(page);
+      return page.url();
+    };
+    const out = {};
+    for (const p of ["udm=vids", "udm=forums", "udm=short_vids", "udm=books", "udm=2"]) assert.equal(out[p] = await visit(p), `${G}&${p}`);
+    for (const p of ["udm=99", "udm=VIDS", "udm=2&udm=99", "udm=99&udm=2"]) assert.equal(out[p] = await visit(p), `${G}&udm=14`, p);
+    const all = { hideForumsTab: true, hideShortVideosTab: true, hideShoppingTab: true, hideVideosTab: true };
+    await setOverrides(b, all);
+    // Every rule installed together: Chrome rejects the whole set if one regex is invalid or too large.
+    const ids = await b.sw.evaluate(async () => (await chrome.declarativeNetRequest.getDynamicRules()).map((r) => r.id).sort((x, y) => x - y));
+    assert.deepEqual(ids, [101, 102, 110, 111, 112, 120, 121, 122, 123, 130, 140, 141, 142, 143]);
+    const blocked = ["udm=forums", "udm=18", "udm=short_vids", "udm=39", "udm=28", "tbm=shop", "udm=vids", "udm=7", "tbm=vid", "udm=forums&udm=forums"];
+    for (const p of blocked) assert.equal(await visit(p), `${G}&udm=14`, `Web-only on: ${p}`);
+    await setOverrides(b, { forceWebOnlySearch: false });
+    for (const p of blocked) assert.equal(await visit(p), G, `Web-only off: ${p}`);
+    assert.equal(await visit("udm=2"), `${G}&udm=2`);
+    await page.evaluate(() => history.pushState({}, "", "/search?q=x&udm=forums")).catch((err) => {
+      if (!/Execution context was destroyed/.test(err.message)) throw err;
+    });
+    await page.waitForURL(G, { timeout: 5000 });
+    return { ...out, ids };
+  }));
+
+equivalent("B-25", "Chrome accepts every redirect rule pattern (one refused pattern would leave no rules installed at all)", (target) =>
+  withBrowser(target, async (b) => {
+    const all = { hideForumsTab: true, hideShortVideosTab: true, hideShoppingTab: true, hideVideosTab: true };
+    const refused = [];
+    const { loadServiceWorker } = await import("../helpers/sw-harness.mjs");
+    const sw = loadServiceWorker(target);
+    for (const block of [true, false]) {
+      for (const force of [true, false]) {
+        const rules = JSON.parse(JSON.stringify(sw.ctx.buildDynamicRules({ masterEnabled: true, blockAiModeNavigation: block, forceWebOnlySearch: force, ...all })));
+        for (const r of rules) {
+          const res = await b.sw.evaluate((c) => chrome.declarativeNetRequest.isRegexSupported({ regex: c.regexFilter, isCaseSensitive: c.isUrlFilterCaseSensitive === true }), r.condition);
+          if (!res.isSupported) refused.push(`${r.id}: ${res.reason}`);
+        }
+      }
+    }
+    assert.deepEqual(refused, []);
+    return refused;
+  }));

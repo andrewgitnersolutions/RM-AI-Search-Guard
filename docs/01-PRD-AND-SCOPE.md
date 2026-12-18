@@ -55,8 +55,9 @@ Everything below MUST be completely implemented, built, unit-tested, and canary-
      2. `hideAiOverviews` — Suppress Google AI Overview cards on SERP.
      3. `hideAiModeUi` — Hide AI Mode homepage button, Search bar button, Search nav tab, and *"Dive deeper in AI Mode"* prompts.
      4. `blockAiModeNavigation` — Network-level silent redirect of `?udm=50`, `google.com/ai`, and `google.com/aimode` preserving student's search query `q=`.
-     5. `forceWebOnlySearch` — Redirect standard Google Search queries to `udm=14` (classic Web-only results) while explicitly allowing non-AI vertical tabs (`udm=2` Images, `udm=7` Videos, `udm=28` Shopping, `tbm=nws` News, `tbm=bks` Books, etc.).
+     5. `forceWebOnlySearch` — Redirect standard Google Search queries to `udm=14` (classic Web-only results) while explicitly allowing non-AI vertical tabs (Images, Videos, Short videos, Forums, Shopping, News, Books, Places; the exact values are in `src/shared/search-tabs.ts`). Unknown `udm` values go to Web (2026-12-18).
      6. `hideAuxiliaryAiFeatures` — Hide AI-assisted follow-ups, Search Labs entry points, Google Lens search-bar trigger, and AI-generated "People Also Ask" / guided prompt cards.
+   * **4 Optional Search Tab Toggles** (2026-12-18, all defaulting to `false`, also when no policy is set): `hideForumsTab`, `hideShortVideosTab`, `hideShoppingTab`, `hideVideosTab`. Each hides one Google Search tab and redirects its direct links to ordinary results. Results themselves are not filtered.
    * Metadata & analytics policy fields: `gradeBand` (`"K-2" | "3-5" | "6-8" | "9-12" | "Staff" | "Unassigned"`), `analyticsEnabled` (boolean, default `false`), `analyticsEndpointUrl` (strictly validated `https://script.google.com/macros/s/.../exec`), `analyticsSharedToken` (optional string), `analyticsFlushIntervalMinutes` (integer 60–1440, default `240`).
    * Fail-closed policy parser: missing or malformed policy falls back safely to Strict Maximum Lockdown Defaults and logs actionable `WARN_NO_MANAGED_POLICY` or `ERR_POLICY_INVALID`.
 3. **Hybrid Omnibox & New Tab Page Defense-in-Depth:**

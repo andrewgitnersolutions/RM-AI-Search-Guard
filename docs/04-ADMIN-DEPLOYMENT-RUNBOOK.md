@@ -112,6 +112,24 @@ Allows AI Overviews for source-critique lessons while keeping full conversationa
 
 > **Using Google Groups for Exceptions:** If you want an AP Computer Science class or special-education cohort across multiple grades to receive a different policy, apply a separate **Policy for extensions** to a **Configuration Group**—Google Admin Console Group policies automatically override OU policies.
 
+### Optional: Hide Search Tabs
+
+Four extra settings hide individual Google Search tabs. **They are off unless you turn them on**, including for districts that already have a policy and for devices with no policy yet.
+
+| Setting | Hides | Direct links redirected |
+| :--- | :--- | :--- |
+| `hideForumsTab` | Forums | `udm=forums`, `udm=18` |
+| `hideShortVideosTab` | Short videos | `udm=short_vids`, `udm=39` |
+| `hideShoppingTab` | Shopping | `udm=28`, `tbm=shop` |
+| `hideVideosTab` | Videos | `udm=vids`, `udm=7`, `tbm=vid` |
+
+Switch them on in the **4-Band Admin Policy Generator**, or add the ones you want to the JSON for that OU:
+```json
+"hideForumsTab": { "Value": true },
+"hideShortVideosTab": { "Value": true }
+```
+A student who opens a hidden tab's link gets ordinary results for the same search. These settings hide a tab, not the content: forum pages, videos and products can still appear in ordinary results. They work in every Google UI language and stop when `masterEnabled` is `false`.
+
 ### Optional Hotfix Selectors (`extraHideSelectors`) & Supported UI Languages
 
 * **Supported Google UI Languages:** Text- and `aria-label`-based hiding covers **English** (`en*`) and **Spanish** (`es*`, including `es-419` and `es-US`). On any other Google UI language, language-neutral DOM attributes and `?udm=50` / `/aimode` URL redirects still apply, and **IT Diagnostics** logs `WARN_UNSUPPORTED_UI_LANGUAGE` once per language per day.
@@ -149,6 +167,8 @@ Each Chromebook still keeps its own aggregate counters (AI Overviews hidden, AI 
    * Navigate directly to `https://www.google.com/ai` → confirm silent redirect to `https://www.google.com/`.
    * Navigate directly to `https://www.google.com/aimode?q=photosynthesis` → confirm silent redirect to ordinary search results for `photosynthesis` (the student's search is kept; Web-only `udm=14` is added when `forceWebOnlySearch` is ON).
    * Click the **Images** tab (`udm=2`) → confirm Images load normally even when `forceWebOnlySearch` is ON.
+   * Click the **Videos** tab → confirm it opens (unless `hideVideosTab` is ON).
+   * If you turned on a tab setting → confirm the tab is gone, and that its direct link (for example `https://www.google.com/search?q=photosynthesis&udm=forums`) goes to ordinary results.
 4. Visit `chrome-extension://<EXTENSION_ID>/ui/options.html` → **IT Diagnostics** tab → confirm zero `ERR_*` entries and active counters incrementing. On a managed device **Reset Local Counters** is disabled (students can't wipe the counters); IT can still reset them on an unmanaged test install.
 
 ---

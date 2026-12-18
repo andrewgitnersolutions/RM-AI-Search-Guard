@@ -909,3 +909,28 @@ Built per the owner-approved plan; runbook in `docs/08-RELEASE-PIPELINE.md`. Beh
 **Bot gate without CodeRabbit 2026-12-12 (owner-approved):** CodeRabbit refused to review bot-authored PRs from both the bot and the owner (#17, #18), and the owner's plan can't assign the bot a seat. The router now merges a bot PR once GitHub Actions' `ci-gate` is green on its latest commit (another app's check of the same name doesn't count) and no longer asks CodeRabbit; the response agent (`response-agent.yml`, `scripts/bot/response-agent.mjs`), which only acted on CodeRabbit reviews, and the unused CodeRabbit helpers were removed. The fix agent's PR comment tells the owner how to stop a merge. Checks: U-30 rewritten, U-27d and U-32 trimmed, `npm test`, workflow lint.
 
 **Staging sync 2026-12-12 (owner-approved):** a pipeline test crashed because `staging` was three PRs behind `main` (#12, #16, #19): the fix agent ran `main`'s workflow with `staging`'s older `report.mjs`, and every bot fix would have failed on `staging`'s pinned test date. #21 synced it by hand. Now `sync-staging.yml` opens a bot PR on every push to `main` that copies everything outside `src/`, `dist/` and the bots' fixtures and cases (`scripts/bot/staging-sync.mjs`). `ci-gate` verifies it brings only what is on `main`, and the router merges it on green. The fix agent stops first if `staging` is behind, and the release runs the same copy before merging `main`. This is the one bot PR allowed outside the D10 allowlist; it only carries human-merged content. Checks: U-35 (new), U-30 extended, `npm test`, workflow lint.
+
+---
+
+## 9. Web-only tab fix and optional tab toggles (2026-12-18, owner-approved)
+
+Found by reading live Google (signed in, no extension loaded; EN, `es-US`, `es-419`):
+- Tab links now use words: `udm=vids`, `forums`, `short_vids`, `books`, `web`. Shopping is still `28`, Images `2`, and News `tbm=nws`. The older numbers still work when typed.
+- Any `udm` value Google doesn't know (`99`, `ai`, `VIDS`) shows the All tab with the AI Overview. Values are case-sensitive, and the last `udm` wins.
+
+- **`T-01` (Web-only search, bug):** rule 120 allowed only numeric `udm`, so with `forceWebOnlySearch` on, the Videos, Short videos, Forums and Books tabs went to Web results. It also allowed every number, so `udm=99` escaped Web-only search. Now only known tabs are allowed (rules 120, 122, 123), and rule 121 removes repeated `udm` values.
+- **`T-02` (new settings):** `hideForumsTab`, `hideShortVideosTab`, `hideShoppingTab` and `hideVideosTab` hide the tab and redirect its direct links (rules 140–143, plus `cleanHiddenTabUrl()` for in-page navigation). The owner chose **off by default**, so they are kept out of `FEATURE_TOGGLE_KEYS` (default on) and stay off when the policy is missing, predates them or is invalid. Tabs are matched by link address, not label. There is deliberately no Images setting (owner decision).
+- **Chrome regex limit:** the first version put the whole allowlist in one rule. Chrome refused it (`memoryLimitExceeded`) and installed no rules at all. The simulator tests can't see this; B-25 can.
+
+| ID | Test |
+|---|---|
+| U-37 | Web-only search keeps every known tab and sends unknown, wrong-case, encoded or repeated `udm` values to Web; AI Mode still opens when the policy allows it |
+| U-38 | Each tab toggle redirects only its own tab, with Web-only on and off; the in-page copy matches the DNR simulation |
+| U-39 | Tab toggles are off with no policy, an older policy or an invalid value; the generator writes them only when on |
+| B-23 | Tabs show by default; toggles hide and restore only their own tabs; results and in-results video links stay |
+| B-24 | The same redirects in real Chromium, with every rule installed together |
+| B-25 | Chrome accepts every rule pattern (`isRegexSupported`) |
+
+**Verification:** typecheck, all S/U tests and all B tests pass on Chrome for Testing 143. **NOT RUN:** L-01–L-07 and the new settings with the extension loaded on live Google; M-01–M-05 (no managed device); O-02 (Chrome 134).
+
+**Known gap, not fixed here:** the Google homepage now shows a "+" tools menu, Create images / Ask about files / Brainstorm chips and a New thread button, which no bundled selector covers.

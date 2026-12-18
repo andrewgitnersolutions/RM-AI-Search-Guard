@@ -353,6 +353,7 @@ Every diagnostic code maps to a deterministic human-readable title and exact Adm
 Pure, deterministic function `buildDynamicRules(policy: EffectivePolicy): chrome.declarativeNetRequest.Rule[]`:
 * **When `!policy.masterEnabled`:** Returns `[]` (all dynamic rules removed).
 * **Reserved Rule IDs (`ALL_MANAGED_RULE_IDS = [101, 102, 110, 111, 120, 130]`):** Always clear all existing dynamic rule IDs returned by `chrome.declarativeNetRequest.getDynamicRules()` before adding the newly built rules in one atomic `updateDynamicRules({ removeRuleIds, addRules })` call.
+* **Updated 2026-12-18:** rules `120`/`122`/`123` now allow only known tabs, `121` drops repeated `udm` values, and `140`–`143` redirect optional hidden tabs. The patterns below are the original spec; `src/background/dnr-rules.ts` and `docs/02` §3 are current.
 * **Exact Rules:**
   1. **When `policy.blockAiModeNavigation === true`:**
      * Helper `aiModeQueryTransform`:

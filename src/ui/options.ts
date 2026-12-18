@@ -7,12 +7,12 @@
  * Shared with: shared/defaults.ts, shared/errors.ts, shared/policy.ts, shared/storage.ts, ui/policy-generator-core.ts.
  */
 
-import { FEATURE_TOGGLE_KEYS, STORAGE_KEYS, VALID_GRADE_BANDS, createInitialTelemetryState } from "../shared/defaults";
+import { ALL_TOGGLE_KEYS, STORAGE_KEYS, VALID_GRADE_BANDS, createInitialTelemetryState } from "../shared/defaults";
 import { getTodayDateBucket } from "../shared/errors";
 import { parsePolicy, formatAdminConsolePolicyJson, validatePolicyDraft } from "../shared/policy";
 import { normalizeTelemetryState } from "../shared/storage";
 import { copyTextToClipboard, mountPolicyGenerator, parseExtraSelectorsInput, triggerFileDownload } from "./policy-generator-core";
-import type { DiagnosticEntry, DiagnosticSnapshot, RawRecord, TelemetryState, ToggleKey } from "../shared/types";
+import type { DiagnosticEntry, DiagnosticSnapshot, RawRecord, TelemetryState, PolicyToggleKey } from "../shared/types";
 
 // Reset needs a second click within this window.
 const RESET_CONFIRM_WINDOW_MS = 1e4;
@@ -59,6 +59,10 @@ function buildZeroPiiDiagnosticBundle(snapshot: DiagnosticSnapshot) {
       blockAiModeNavigation: policy.blockAiModeNavigation,
       forceWebOnlySearch: policy.forceWebOnlySearch,
       hideAuxiliaryAiFeatures: policy.hideAuxiliaryAiFeatures,
+      hideForumsTab: policy.hideForumsTab,
+      hideShortVideosTab: policy.hideShortVideosTab,
+      hideShoppingTab: policy.hideShoppingTab,
+      hideVideosTab: policy.hideVideosTab,
       extraHideSelectors: {
         overview: [...(policy.extraHideSelectors?.overview ?? [])],
         aimode: [...(policy.extraHideSelectors?.aimode ?? [])],
@@ -290,8 +294,8 @@ async function bootOptionsPage() {
   const togglesSubtitle = document.getElementById("toggles-subtitle");
   const statusSaveFeedback = document.getElementById("status-save-feedback");
   const lockBadges = Array.from(document.querySelectorAll<HTMLElement>("[data-lock-badge]"));
-  const toggleInputs = {} as Record<ToggleKey, HTMLInputElement | null>;
-  for (const key of FEATURE_TOGGLE_KEYS) {
+  const toggleInputs = {} as Record<PolicyToggleKey, HTMLInputElement | null>;
+  for (const key of ALL_TOGGLE_KEYS) {
     toggleInputs[key] = document.getElementById(`toggle-${key}`) as HTMLInputElement | null;
   }
   const metricEls = {
@@ -474,7 +478,7 @@ async function bootOptionsPage() {
     if (resetLockedNote) {
       resetLockedNote.hidden = !policy.isManaged;
     }
-    for (const key of FEATURE_TOGGLE_KEYS) {
+    for (const key of ALL_TOGGLE_KEYS) {
       const input = toggleInputs[key];
       if (!input) continue;
       input.checked = policy[key];
@@ -560,7 +564,7 @@ async function bootOptionsPage() {
       }
     });
   }
-  for (const key of FEATURE_TOGGLE_KEYS) {
+  for (const key of ALL_TOGGLE_KEYS) {
     const input = toggleInputs[key];
     if (!input) continue;
     input.addEventListener("change", () => {

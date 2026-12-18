@@ -5,7 +5,7 @@
  * Shared with: bundled into all four entry points; esbuild drops what each one doesn't use.
  */
 
-import type { ExtraHideSelectors, GradeBand, Metrics, TelemetryState, Toggles } from "./types";
+import type { ExtraHideSelectors, GradeBand, Metrics, PolicyToggles, TabToggles, TelemetryState, Toggles } from "./types";
 
 /**
  * Strict defaults: every protection on. Used for missing or invalid values (fail closed).
@@ -36,6 +36,30 @@ export const FEATURE_TOGGLE_KEYS = [
   "forceWebOnlySearch",
   "hideAuxiliaryAiFeatures"
 ] as const;
+
+/** Optional "hide this search tab" settings. Kept apart from FEATURE_TOGGLE_KEYS, whose default is on. */
+export const TAB_TOGGLE_KEYS = [
+  "hideForumsTab",
+  "hideShortVideosTab",
+  "hideShoppingTab",
+  "hideVideosTab"
+] as const;
+
+/**
+ * Tab toggles are off unless a district turns them on, even with no policy or an invalid value:
+ * they aren't AI protections, and an update must not remove tabs nobody asked to remove.
+ */
+export const TAB_TOGGLE_DEFAULTS: TabToggles = {
+  hideForumsTab: false,
+  hideShortVideosTab: false,
+  hideShoppingTab: false,
+  hideVideosTab: false
+};
+
+export const ALL_TOGGLE_KEYS = [...FEATURE_TOGGLE_KEYS, ...TAB_TOGGLE_KEYS] as const;
+
+/** Value of every boolean setting when the policy omits it or gives an invalid value. */
+export const TOGGLE_DEFAULTS: PolicyToggles = { ...STRICT_LOCKDOWN_TOGGLES, ...TAB_TOGGLE_DEFAULTS };
 
 /** A generator preset: display text plus the toggles it sets. */
 export interface GradeBandPreset {
