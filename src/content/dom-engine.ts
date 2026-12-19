@@ -953,7 +953,9 @@ export function collectAuxAiCandidates(
  * @param tabs - Tabs to hide (getHiddenTabs()).
  * @param guardCache - Optional per-sweep safety-guard cache.
  * @param activeHidden - Active category hide-marker filter.
- * @returns Candidate elements (unvetted): the tab's list item when that is safe to hide, else the link.
+ * @returns Candidate elements (unvetted): the tab's outermost list item that holds only this link and is
+ * safe to hide, else the link. The More menu nests two list items per tab; hiding only the inner one
+ * leaves a blank row.
  */
 export function collectTabCandidates(
   doc: Document,
@@ -970,8 +972,13 @@ export function collectTabCandidates(
     if (isAlreadyHidden(link, activeHidden) || !matchTabUrl(link.getAttribute("href") ?? "", tabs, doc.baseURI)) {
       continue;
     }
-    const slot = link.closest(SELECTORS.searchTabs.itemAncestor);
-    candidates.push(slot && !isUnsafeToHide(slot, doc, "tabs", guardCache) ? slot : link);
+    let target: Element = link;
+    let slot = link.closest(SELECTORS.searchTabs.itemAncestor);
+    while (slot && slot.querySelectorAll("a[href]").length === 1 && !isUnsafeToHide(slot, doc, "tabs", guardCache)) {
+      target = slot;
+      slot = slot.parentElement?.closest(SELECTORS.searchTabs.itemAncestor) ?? null;
+    }
+    candidates.push(target);
   }
   return candidates;
 }

@@ -1111,8 +1111,13 @@
       if (isAlreadyHidden(link, activeHidden) || !matchTabUrl(link.getAttribute("href") ?? "", tabs, doc.baseURI)) {
         continue;
       }
-      const slot = link.closest(SELECTORS.searchTabs.itemAncestor);
-      candidates.push(slot && !isUnsafeToHide(slot, doc, "tabs", guardCache) ? slot : link);
+      let target = link;
+      let slot = link.closest(SELECTORS.searchTabs.itemAncestor);
+      while (slot && slot.querySelectorAll("a[href]").length === 1 && !isUnsafeToHide(slot, doc, "tabs", guardCache)) {
+        target = slot;
+        slot = slot.parentElement?.closest(SELECTORS.searchTabs.itemAncestor) ?? null;
+      }
+      candidates.push(target);
     }
     return candidates;
   }

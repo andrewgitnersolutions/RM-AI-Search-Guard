@@ -843,6 +843,9 @@ equivalent("B-23", "search tabs show by default; turning toggles on hides only t
     await page.waitForFunction(() => !document.getElementById("tab-forums").checkVisibility());
     const two = await visibilityById(page);
     assert.deepEqual(TAB_IDS.map((id) => two[id]), [true, true, false, false]);
+    assert.equal(two["menu-forums"], false, "the whole More menu row hides, leaving no blank row");
+    assert.equal(two["menu-books"], true);
+    assert.deepEqual([two["menu-group"], two["menu-group-forums"], two["menu-group-images"]], [true, false, true], "a list item shared with another tab stays");
     for (const id of [...MUST_STAY, "more-menu", "r-forums", "view-all-videos"]) assert.equal(two[id], true, `${id} should stay visible`);
     await setOverrides(b, { hideForumsTab: false, hideShoppingTab: true, hideVideosTab: true, hideShortVideosTab: true });
     await page.waitForFunction(() => document.getElementById("tab-forums").checkVisibility() && !document.getElementById("tab-short").checkVisibility());
