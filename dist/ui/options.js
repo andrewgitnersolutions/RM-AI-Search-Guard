@@ -1141,11 +1141,13 @@ async function fetchDiagnosticSnapshot() {
 }
 function setupAccessibleTabs(onTabActivated) {
   const tablist = document.querySelector('[role="tablist"]');
-  if (!tablist) return;
+  if (!tablist) return () => {
+  };
   const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
   const panels = tabs.map((tab) => document.querySelector(`[role="tabpanel"][aria-labelledby="${tab.id}"]`)).filter((panel) => panel !== null);
   if (tabs.length === 0 || tabs.length !== panels.length) {
-    return;
+    return () => {
+    };
   }
   function activateTab(index, moveFocus) {
     const safeIndex = (index % tabs.length + tabs.length) % tabs.length;
@@ -1158,7 +1160,7 @@ function setupAccessibleTabs(onTabActivated) {
       if (isSelected) {
         panel.removeAttribute("hidden");
       } else {
-        panel.setAttribute("hidden", "until-found");
+        panel.setAttribute("hidden", tab.hidden ? "" : "until-found");
       }
     }
     const activeTab = tabs[safeIndex];
@@ -1170,6 +1172,15 @@ function setupAccessibleTabs(onTabActivated) {
     }
     onTabActivated?.(panels[safeIndex].id);
   }
+  function findAvailable(from, step) {
+    for (let n = 0; n < tabs.length; n += 1) {
+      const index = (from + step * n + tabs.length * 2) % tabs.length;
+      if (!tabs[index].hidden) {
+        return index;
+      }
+    }
+    return 0;
+  }
   for (let i = 0; i < tabs.length; i += 1) {
     const tab = tabs[i];
     const panel = panels[i];
@@ -1179,22 +1190,34 @@ function setupAccessibleTabs(onTabActivated) {
     tab.addEventListener("keydown", (event) => {
       if (event.key === "ArrowRight") {
         event.preventDefault();
-        activateTab(i + 1, true);
+        activateTab(findAvailable(i + 1, 1), true);
       } else if (event.key === "ArrowLeft") {
         event.preventDefault();
-        activateTab(i - 1, true);
+        activateTab(findAvailable(i - 1, -1), true);
       } else if (event.key === "Home") {
         event.preventDefault();
-        activateTab(0, true);
+        activateTab(findAvailable(0, 1), true);
       } else if (event.key === "End") {
         event.preventDefault();
-        activateTab(tabs.length - 1, true);
+        activateTab(findAvailable(tabs.length - 1, -1), true);
       }
     });
     panel.addEventListener("beforematch", () => {
       activateTab(i, false);
     });
   }
+  return (tabId, available) => {
+    const index = tabs.findIndex((tab) => tab.id === tabId);
+    if (index === -1 || tabs[index].hidden === !available) {
+      return;
+    }
+    tabs[index].hidden = !available;
+    if (tabs[index].getAttribute("aria-selected") === "true") {
+      activateTab(findAvailable(0, 1), false);
+    } else {
+      panels[index].setAttribute("hidden", available ? "until-found" : "");
+    }
+  };
 }
 async function bootOptionsPage() {
   if (typeof document === "undefined") {
@@ -1207,7 +1230,7 @@ async function bootOptionsPage() {
   const diagnosticsPanel = document.getElementById("panel-diagnostics");
   let diagnosticsStale = false;
   let refreshSnapshotRef = null;
-  setupAccessibleTabs((panelId) => {
+  const setTabAvailable = setupAccessibleTabs((panelId) => {
     if (panelId === "panel-diagnostics" && diagnosticsStale) {
       diagnosticsStale = false;
       if (refreshSnapshotRef) {
@@ -1222,10 +1245,19 @@ async function bootOptionsPage() {
     globalAnnouncer.textContent = message;
   };
   const generatorRoot = document.getElementById("options-policy-generator-root");
-  if (generatorRoot) {
-    mountPolicyGenerator(generatorRoot, {
-      onStatus: (msg) => announce(msg)
-    });
+  let generatorMounted = false;
+  function syncGeneratorAvailability(locked) {
+    setTabAvailable("tab-generator", !locked);
+    if (!generatorRoot || generatorMounted === !locked) {
+      return;
+    }
+    generatorMounted = !locked;
+    generatorRoot.replaceChildren();
+    if (!locked) {
+      mountPolicyGenerator(generatorRoot, {
+        onStatus: (msg) => announce(msg)
+      });
+    }
   }
   const versionBadge = document.getElementById("ext-version-badge");
   const policyBanner = document.getElementById("policy-source-banner");
@@ -1333,6 +1365,7 @@ async function bootOptionsPage() {
   function renderSnapshot(snapshot) {
     currentSnapshot = snapshot;
     const { policy, telemetry } = snapshot;
+    syncGeneratorAvailability(policy.isManaged);
     if (versionBadge) {
       versionBadge.textContent = `v${snapshot.extensionVersion}`;
     }
@@ -1346,7 +1379,7 @@ async function bootOptionsPage() {
       if (policy.source === "admin-no-policy") {
         policyBanner.classList.add("policy-banner-managed");
         policyTitle.textContent = "Managed by Your School (No Grade-Band Policy Yet)";
-        policyDetail.textContent = "Force-installed by your school, no grade-band policy yet. Maximum protection is active. IT: paste the grade-band JSON from the Admin Policy Generator into Google Admin Console to configure this OU.";
+        policyDetail.textContent = "Force-installed by your school, no grade-band policy yet. Maximum protection is active. IT: to configure this OU, open the Admin Policy Generator on a copy you install yourself, then paste its JSON into Google Admin Console.";
         policyModeBadge.classList.add("rm-pill-navy");
         policyModeBadge.textContent = "Locked";
       } else if (policy.isManaged && policy.source === "managed-degraded") {

@@ -603,6 +603,9 @@ equivalent("B-13d", "Options: locked banner, disabled switches and disabled Rese
         resetDisabled: document.getElementById("btn-reset-metrics")?.disabled ?? null,
         // The note lives in the (inactive, until-found) Diagnostics tab, so check its own hidden flag.
         resetNoteShown: document.getElementById("reset-locked-note")?.hidden === false,
+        generatorTabShown: document.getElementById("tab-generator").checkVisibility(),
+        generatorCards: document.querySelectorAll("[data-json-output]").length,
+        generatorPanelHidden: document.getElementById("panel-generator").getAttribute("hidden"),
       }));
       assert.match(out[mode].title, /No Grade-Band Policy Yet/, `${mode}: banner`);
       assert.equal(out[mode].badge, "Locked", `${mode}: badge`);
@@ -610,6 +613,9 @@ equivalent("B-13d", "Options: locked banner, disabled switches and disabled Rese
       assert.equal(out[mode].gradeBandDisabled, true, `${mode}: grade band locked`);
       assert.equal(out[mode].resetDisabled, true, `${mode}: Reset disabled when locked (BP-07)`);
       assert.equal(out[mode].resetNoteShown, true, `${mode}: locked-reset note shown`);
+      assert.equal(out[mode].generatorTabShown, false, `${mode}: generator tab hidden from students`);
+      assert.equal(out[mode].generatorCards, 0, `${mode}: generator not built`);
+      assert.equal(out[mode].generatorPanelHidden, "", `${mode}: panel not findable with Ctrl+F`);
       await page.close();
     }
     return out;
@@ -935,4 +941,45 @@ equivalent("B-26", "homepage AI entry points (+ menu, sidebar, New thread, promp
     const off = await visibilityById(page);
     for (const id of AI) assert.equal(off[id], true, `${id} shows when hideAiModeUi is off`);
     return out;
+  }));
+
+equivalent("B-27", "generator tab shows on an unmanaged copy; if the copy becomes managed while open it disappears, the page returns to Status and the keyboard skips it; edits survive ordinary refreshes", (target) =>
+  withBrowser(target, async (b) => {
+    const page = await b.context.newPage();
+    await page.addInitScript(() => {
+      const real = chrome.runtime.sendMessage.bind(chrome.runtime);
+      window.__managed = false;
+      chrome.runtime.sendMessage = async (msg) => {
+        const res = await real(msg);
+        if (msg?.type === "GET_DIAGNOSTIC_SNAPSHOT" && window.__managed) {
+          return { ...res, policy: { ...res.policy, isManaged: true, source: "managed" } };
+        }
+        return res;
+      };
+    });
+    await page.goto(`chrome-extension://${b.extensionId}/ui/options.html`);
+    await page.click("#tab-generator");
+    const forums = page.locator('input[data-grade-band="K-2"][data-toggle-key="hideForumsTab"]');
+    await forums.check();
+    const refresh = () => page.evaluate(() => document.getElementById("btn-refresh-diag").click());
+    await refresh();
+    await page.waitForTimeout(200);
+    assert.equal(await forums.isChecked(), true, "refresh must not discard generator edits");
+    await page.evaluate(() => { window.__managed = true; });
+    await refresh();
+    await page.waitForFunction(() => document.getElementById("tab-generator").hidden);
+    const locked = await page.evaluate(() => ({
+      selected: document.querySelector('[role="tab"][aria-selected="true"]').id,
+      statusVisible: document.getElementById("panel-status").checkVisibility(),
+      cards: document.querySelectorAll("[data-json-output]").length,
+    }));
+    assert.deepEqual(locked, { selected: "tab-status", statusVisible: true, cards: 0 });
+    const keys = {};
+    for (const key of ["ArrowLeft", "ArrowRight", "End", "Home"]) {
+      await page.focus('[role="tab"][aria-selected="true"]');
+      await page.keyboard.press(key);
+      keys[key] = await page.evaluate(() => document.activeElement.id);
+    }
+    assert.deepEqual(keys, { ArrowLeft: "tab-diagnostics", ArrowRight: "tab-status", End: "tab-diagnostics", Home: "tab-status" });
+    return { locked, keys };
   }));

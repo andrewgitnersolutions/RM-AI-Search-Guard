@@ -1,6 +1,7 @@
 /**
  * Options hub controller: Status & Local Testing, IT Diagnostics, and the Admin Policy
- * Generator tabs.
+ * Generator tabs. The generator is only for copies IT installs itself: it stays hidden on locked
+ * (school-managed) copies, so students don't see it.
  * Runs in: extension page (options.html).
  * Must never: export or display page content, queries, URLs or identifiers; diagnostics and
  * CSV exports are aggregate counts and catalog codes only.
@@ -181,15 +182,17 @@ async function fetchDiagnosticSnapshot(): Promise<DiagnosticSnapshot> {
 /**
  * Wire the WAI-ARIA tabs pattern: arrow/Home/End keys, and hidden="until-found" panels so Ctrl+F still finds text.
  * @param onTabActivated - Optional callback invoked with the newly activated panel's id.
- * @returns Nothing. No-op if tablist or matching tabpanels are missing/mismatched.
+ * Tabs marked hidden are skipped by the keyboard, and their panels are fully hidden, even from Ctrl+F.
+ * @returns setTabAvailable(tabId, available), which shows or hides one tab and moves to the first tab
+ * if the hidden one was open. A no-op if tablist or matching tabpanels are missing/mismatched.
  */
-function setupAccessibleTabs(onTabActivated?: (panelId: string) => void) {
+function setupAccessibleTabs(onTabActivated?: (panelId: string) => void): (tabId: string, available: boolean) => void {
   const tablist = document.querySelector('[role="tablist"]');
-  if (!tablist) return;
+  if (!tablist) return () => {};
   const tabs = Array.from(tablist.querySelectorAll<HTMLElement>('[role="tab"]'));
   const panels = tabs.map((tab) => document.querySelector(`[role="tabpanel"][aria-labelledby="${tab.id}"]`)).filter((panel) => panel !== null);
   if (tabs.length === 0 || tabs.length !== panels.length) {
-    return;
+    return () => {};
   }
   /**
    * Select one tab by index, reveal its panel, and optionally move focus.
@@ -208,7 +211,7 @@ function setupAccessibleTabs(onTabActivated?: (panelId: string) => void) {
       if (isSelected) {
         panel.removeAttribute("hidden");
       } else {
-        panel.setAttribute("hidden", "until-found");
+        panel.setAttribute("hidden", tab.hidden ? "" : "until-found");
       }
     }
     const activeTab = tabs[safeIndex];
@@ -220,6 +223,21 @@ function setupAccessibleTabs(onTabActivated?: (panelId: string) => void) {
     }
     onTabActivated?.(panels[safeIndex].id);
   }
+  /**
+   * Find the next available tab, wrapping around.
+   * @param from - Index to start at (included).
+   * @param step - 1 or -1.
+   * @returns Index of a tab that isn't hidden; the first tab if every tab is.
+   */
+  function findAvailable(from: number, step: 1 | -1): number {
+    for (let n = 0; n < tabs.length; n += 1) {
+      const index = (from + step * n + tabs.length * 2) % tabs.length;
+      if (!tabs[index].hidden) {
+        return index;
+      }
+    }
+    return 0;
+  }
   for (let i = 0; i < tabs.length; i += 1) {
     const tab = tabs[i];
     const panel = panels[i];
@@ -229,22 +247,34 @@ function setupAccessibleTabs(onTabActivated?: (panelId: string) => void) {
     tab.addEventListener("keydown", (event: KeyboardEvent) => {
       if (event.key === "ArrowRight") {
         event.preventDefault();
-        activateTab(i + 1, true);
+        activateTab(findAvailable(i + 1, 1), true);
       } else if (event.key === "ArrowLeft") {
         event.preventDefault();
-        activateTab(i - 1, true);
+        activateTab(findAvailable(i - 1, -1), true);
       } else if (event.key === "Home") {
         event.preventDefault();
-        activateTab(0, true);
+        activateTab(findAvailable(0, 1), true);
       } else if (event.key === "End") {
         event.preventDefault();
-        activateTab(tabs.length - 1, true);
+        activateTab(findAvailable(tabs.length - 1, -1), true);
       }
     });
     panel.addEventListener("beforematch", () => {
       activateTab(i, false);
     });
   }
+  return (tabId, available) => {
+    const index = tabs.findIndex((tab) => tab.id === tabId);
+    if (index === -1 || tabs[index].hidden === !available) {
+      return;
+    }
+    tabs[index].hidden = !available;
+    if (tabs[index].getAttribute("aria-selected") === "true") {
+      activateTab(findAvailable(0, 1), false);
+    } else {
+      panels[index].setAttribute("hidden", available ? "until-found" : "");
+    }
+  };
 }
 
 /**
@@ -263,7 +293,7 @@ async function bootOptionsPage() {
   const diagnosticsPanel = document.getElementById("panel-diagnostics");
   let diagnosticsStale = false;
   let refreshSnapshotRef: (() => Promise<void>) | null = null;
-  setupAccessibleTabs((panelId) => {
+  const setTabAvailable = setupAccessibleTabs((panelId) => {
     if (panelId === "panel-diagnostics" && diagnosticsStale) {
       diagnosticsStale = false;
       if (refreshSnapshotRef) {
@@ -278,10 +308,25 @@ async function bootOptionsPage() {
     globalAnnouncer.textContent = message;
   };
   const generatorRoot = document.getElementById("options-policy-generator-root");
-  if (generatorRoot) {
-    mountPolicyGenerator(generatorRoot, {
-      onStatus: (msg: string) => announce(msg)
-    });
+  let generatorMounted = false;
+  /**
+   * Show the policy generator only on copies IT installed itself. On a locked copy it isn't even
+   * built, so students can't reach it through the page.
+   * @param locked - Whether the effective policy is managed (also true when the worker can't be reached).
+   * @returns Nothing. No-op when the state hasn't changed, so repeated refreshes keep IT's edits.
+   */
+  function syncGeneratorAvailability(locked: boolean): void {
+    setTabAvailable("tab-generator", !locked);
+    if (!generatorRoot || generatorMounted === !locked) {
+      return;
+    }
+    generatorMounted = !locked;
+    generatorRoot.replaceChildren();
+    if (!locked) {
+      mountPolicyGenerator(generatorRoot, {
+        onStatus: (msg: string) => announce(msg)
+      });
+    }
   }
   const versionBadge = document.getElementById("ext-version-badge");
   const policyBanner = document.getElementById("policy-source-banner");
@@ -415,6 +460,7 @@ async function bootOptionsPage() {
   function renderSnapshot(snapshot: DiagnosticSnapshot): void {
     currentSnapshot = snapshot;
     const { policy, telemetry } = snapshot;
+    syncGeneratorAvailability(policy.isManaged);
     if (versionBadge) {
       versionBadge.textContent = `v${snapshot.extensionVersion}`;
     }
@@ -428,7 +474,7 @@ async function bootOptionsPage() {
       if (policy.source === "admin-no-policy") {
         policyBanner.classList.add("policy-banner-managed");
         policyTitle.textContent = "Managed by Your School (No Grade-Band Policy Yet)";
-        policyDetail.textContent = "Force-installed by your school, no grade-band policy yet. Maximum protection is active. IT: paste the grade-band JSON from the Admin Policy Generator into Google Admin Console to configure this OU.";
+        policyDetail.textContent = "Force-installed by your school, no grade-band policy yet. Maximum protection is active. IT: to configure this OU, open the Admin Policy Generator on a copy you install yourself, then paste its JSON into Google Admin Console.";
         policyModeBadge.classList.add("rm-pill-navy");
         policyModeBadge.textContent = "Locked";
       } else if (policy.isManaged && policy.source === "managed-degraded") {

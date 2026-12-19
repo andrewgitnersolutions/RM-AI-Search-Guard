@@ -921,6 +921,7 @@ Found by reading live Google (signed in, no extension loaded; EN, `es-US`, `es-4
 - **`T-01` (Web-only search, bug):** rule 120 allowed only numeric `udm`, so with `forceWebOnlySearch` on, the Videos, Short videos, Forums and Books tabs went to Web results. It also allowed every number, so `udm=99` escaped Web-only search. Now only known tabs are allowed (rules 120, 122, 123), and rule 121 removes repeated `udm` values.
 - **`T-02` (new settings):** `hideForumsTab`, `hideShortVideosTab`, `hideShoppingTab` and `hideVideosTab` hide the tab and redirect its direct links (rules 140–143, plus `cleanHiddenTabUrl()` for in-page navigation). The owner chose **off by default**, so they are kept out of `FEATURE_TOGGLE_KEYS` (default on) and stay off when the policy is missing, predates them or is invalid. Tabs are matched by link address, not label. There is deliberately no Images setting (owner decision).
 - **Chrome regex limit:** the first version put the whole allowlist in one rule. Chrome refused it (`memoryLimitExceeded`) and installed no rules at all. The simulator tests can't see this; B-25 can.
+- **`T-04` (owner decision):** the Admin Policy Generator tab is hidden, and its contents never built, on locked copies (force-installed, managed, or worker unreachable). It shows only on copies IT installs itself. IT Diagnostics stays visible because the runbook has IT check it on student devices. Tests: B-13d (locked, unreachable) and **B-27** (policy arriving while the page is open; keyboard).
 
 | ID | Test |
 |---|---|
