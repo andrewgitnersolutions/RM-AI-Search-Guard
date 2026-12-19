@@ -147,6 +147,7 @@ export const SELECTORS = {
         'a[href^="https://google.com/ai?"]',
         'a[href^="https://google.com/ai/"]'
       ],
+      localizedDirectSelectors: localized(GOOGLE_DOM.aiModeUi.localizedDirectSelectors),
       textCandidateSelectors: [
         '[role="tab"]',
         '[role="listitem"] a',
@@ -172,6 +173,12 @@ export const SELECTORS = {
       ],
       aiAttributionMarkers: localized(GOOGLE_DOM.auxiliaryAi.aiAttributionMarkers)
     }
+  },
+  // FRAGILE(google-dom, last verified 2026-12-18): result-type tabs are links in [role="listitem"]
+  // inside a [role="navigation"]. #top_nav is the older container, kept as a fallback.
+  searchTabs: {
+    linkSelector: '[role="navigation"] [role="listitem"] a[href], #top_nav [role="listitem"] a[href]',
+    itemAncestor: '[role="listitem"]'
   },
   tier2: {
     aiOverviews: values(GOOGLE_DOM.aiOverviews.tier2),

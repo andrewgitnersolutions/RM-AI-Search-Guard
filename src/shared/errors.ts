@@ -24,7 +24,7 @@ export const ERROR_CATALOG = {
     code: "ERR_POLICY_INVALID",
     severity: "error",
     title: "Invalid Managed Policy Configuration",
-    remediationTemplate: "One or more fields in your Google Admin Console 'Policy for extensions' JSON are invalid (fields: {detail}). Invalid boolean toggles fell back to locked-down ON. Regenerate valid JSON in the Admin Policy Generator tab and re-save under Devices > Chrome > Apps & extensions."
+    remediationTemplate: "One or more fields in your Google Admin Console 'Policy for extensions' JSON are invalid (fields: {detail}). Invalid AI protection switches fell back to ON, and invalid search-tab switches to OFF. Regenerate valid JSON in the Admin Policy Generator tab (on a copy you install yourself) and re-save under Devices > Chrome > Apps & extensions."
   },
   ERR_DNR_SYNC_FAILED: {
     code: "ERR_DNR_SYNC_FAILED",
@@ -54,7 +54,7 @@ export const ERROR_CATALOG = {
     code: "WARN_NO_MANAGED_POLICY",
     severity: "warning",
     title: "No Google Admin Console Policy Detected",
-    remediationTemplate: "No Google Admin Console policy detected. Strict Maximum Lockdown defaults are active (or local test toggles on unmanaged devices). To configure by grade level, paste JSON from the Admin Policy Generator into Devices > Chrome > Apps & extensions > Policy for extensions."
+    remediationTemplate: "No Google Admin Console policy detected. Strict Maximum Lockdown defaults are active (or local test toggles on unmanaged devices). To configure by grade level, paste JSON from the Admin Policy Generator (on a copy you install yourself) into Devices > Chrome > Apps & extensions > Policy for extensions."
   },
   WARN_OMNIBOX_POLICY_MISSING: {
     code: "WARN_OMNIBOX_POLICY_MISSING",

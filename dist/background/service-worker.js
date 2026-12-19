@@ -23,6 +23,20 @@ var FEATURE_TOGGLE_KEYS = [
   "forceWebOnlySearch",
   "hideAuxiliaryAiFeatures"
 ];
+var TAB_TOGGLE_KEYS = [
+  "hideForumsTab",
+  "hideShortVideosTab",
+  "hideShoppingTab",
+  "hideVideosTab"
+];
+var TAB_TOGGLE_DEFAULTS = {
+  hideForumsTab: false,
+  hideShortVideosTab: false,
+  hideShoppingTab: false,
+  hideVideosTab: false
+};
+var ALL_TOGGLE_KEYS = [...FEATURE_TOGGLE_KEYS, ...TAB_TOGGLE_KEYS];
+var TOGGLE_DEFAULTS = { ...STRICT_LOCKDOWN_TOGGLES, ...TAB_TOGGLE_DEFAULTS };
 var METRIC_KEYS = [
   "overviewsHidden",
   "aiModeUiHidden",
@@ -80,7 +94,7 @@ var ERROR_CATALOG = {
     code: "ERR_POLICY_INVALID",
     severity: "error",
     title: "Invalid Managed Policy Configuration",
-    remediationTemplate: "One or more fields in your Google Admin Console 'Policy for extensions' JSON are invalid (fields: {detail}). Invalid boolean toggles fell back to locked-down ON. Regenerate valid JSON in the Admin Policy Generator tab and re-save under Devices > Chrome > Apps & extensions."
+    remediationTemplate: "One or more fields in your Google Admin Console 'Policy for extensions' JSON are invalid (fields: {detail}). Invalid AI protection switches fell back to ON, and invalid search-tab switches to OFF. Regenerate valid JSON in the Admin Policy Generator tab (on a copy you install yourself) and re-save under Devices > Chrome > Apps & extensions."
   },
   ERR_DNR_SYNC_FAILED: {
     code: "ERR_DNR_SYNC_FAILED",
@@ -110,7 +124,7 @@ var ERROR_CATALOG = {
     code: "WARN_NO_MANAGED_POLICY",
     severity: "warning",
     title: "No Google Admin Console Policy Detected",
-    remediationTemplate: "No Google Admin Console policy detected. Strict Maximum Lockdown defaults are active (or local test toggles on unmanaged devices). To configure by grade level, paste JSON from the Admin Policy Generator into Devices > Chrome > Apps & extensions > Policy for extensions."
+    remediationTemplate: "No Google Admin Console policy detected. Strict Maximum Lockdown defaults are active (or local test toggles on unmanaged devices). To configure by grade level, paste JSON from the Admin Policy Generator (on a copy you install yourself) into Devices > Chrome > Apps & extensions > Policy for extensions."
   },
   WARN_OMNIBOX_POLICY_MISSING: {
     code: "WARN_OMNIBOX_POLICY_MISSING",
@@ -211,7 +225,7 @@ function parsePolicy(managedRaw, localRaw, now = /* @__PURE__ */ new Date(), ins
       code: "WARN_NO_MANAGED_POLICY",
       detail: "chrome.storage.managed returned no policy keys"
     });
-    const toggles2 = { ...STRICT_LOCKDOWN_TOGGLES };
+    const toggles2 = { ...TOGGLE_DEFAULTS };
     if (!isUnlockableInstall(installType)) {
       const policy3 = {
         ...toggles2,
@@ -227,7 +241,7 @@ function parsePolicy(managedRaw, localRaw, now = /* @__PURE__ */ new Date(), ins
     let gradeBand2 = "Unassigned";
     let appliedLocalOverride = false;
     if (localRaw !== null && localRaw !== void 0 && typeof localRaw === "object") {
-      for (const key of FEATURE_TOGGLE_KEYS) {
+      for (const key of ALL_TOGGLE_KEYS) {
         if (typeof localRaw[key] === "boolean") {
           toggles2[key] = localRaw[key];
           appliedLocalOverride = true;
@@ -251,15 +265,15 @@ function parsePolicy(managedRaw, localRaw, now = /* @__PURE__ */ new Date(), ins
     return { policy: policy2, errors };
   }
   const invalidFields = [];
-  const toggles = { ...STRICT_LOCKDOWN_TOGGLES };
-  for (const key of FEATURE_TOGGLE_KEYS) {
+  const toggles = { ...TOGGLE_DEFAULTS };
+  for (const key of ALL_TOGGLE_KEYS) {
     if (key in managedRaw && managedRaw[key] !== void 0) {
       const rawValue = managedRaw[key];
       if (typeof rawValue === "boolean") {
         toggles[key] = rawValue;
       } else {
         invalidFields.push(key);
-        toggles[key] = STRICT_LOCKDOWN_TOGGLES[key];
+        toggles[key] = TOGGLE_DEFAULTS[key];
       }
     }
   }
@@ -595,8 +609,38 @@ async function resetLocalTelemetry() {
   });
 }
 
+// src/shared/search-tabs.ts
+var SEARCH_TABS = [
+  { key: "hideForumsTab", ruleId: 140, udm: ["forums", "18"], tbm: [] },
+  { key: "hideShortVideosTab", ruleId: 141, udm: ["short_vids", "39"], tbm: [] },
+  { key: "hideShoppingTab", ruleId: 142, udm: ["28"], tbm: ["shop"] },
+  { key: "hideVideosTab", ruleId: 143, udm: ["vids", "7"], tbm: ["vid"] }
+];
+var WEB_ONLY_ALLOWED_UDM = [
+  "web",
+  "books",
+  "1",
+  "2",
+  "12",
+  "14",
+  "36",
+  ...SEARCH_TABS.flatMap((tab) => tab.udm)
+];
+var WEB_ONLY_ALLOWED_TBM = [
+  "isch",
+  "nws",
+  "bks",
+  ...SEARCH_TABS.flatMap((tab) => tab.tbm)
+];
+function getHiddenTabs(policy) {
+  if (!policy.masterEnabled) {
+    return [];
+  }
+  return SEARCH_TABS.filter((tab) => policy[tab.key] === true);
+}
+
 // src/background/dnr-rules.ts
-var ALL_MANAGED_RULE_IDS = [101, 102, 110, 111, 112, 120, 130];
+var ALL_MANAGED_RULE_IDS = [101, 102, 110, 111, 112, 120, 121, 122, 123, 130, 140, 141, 142, 143];
 var ACTION_REDIRECT = "redirect";
 var ACTION_ALLOW = "allow";
 var RESOURCE_MAIN_FRAME = "main_frame";
@@ -706,14 +750,43 @@ function buildDynamicRules(policy) {
     });
   }
   if (policy.forceWebOnlySearch) {
+    const allowedUdm = policy.blockAiModeNavigation ? WEB_ONLY_ALLOWED_UDM : [...WEB_ONLY_ALLOWED_UDM, "50"];
+    const allowGroups = [
+      { id: 120, param: "udm", values: allowedUdm.filter((v) => /^\d+$/.test(v)) },
+      { id: 122, param: "udm", values: allowedUdm.filter((v) => !/^\d+$/.test(v)) },
+      { id: 123, param: "tbm", values: WEB_ONLY_ALLOWED_TBM }
+    ];
+    for (const { id, param, values } of allowGroups) {
+      rules.push({
+        id,
+        priority: 40,
+        action: {
+          type: ACTION_ALLOW
+        },
+        condition: {
+          regexFilter: `^https://(www\\.)?google\\.com/(search|webhp)?\\?([^#]*&)?${param}=(${values.join("|")})(&|$)`,
+          // Google's tab values are case-sensitive: udm=VIDS shows the All tab, not Videos.
+          isUrlFilterCaseSensitive: true,
+          resourceTypes: [RESOURCE_MAIN_FRAME]
+        }
+      });
+    }
     rules.push({
-      id: 120,
-      priority: 40,
+      id: 121,
+      priority: 44,
       action: {
-        type: ACTION_ALLOW
+        type: ACTION_REDIRECT,
+        redirect: {
+          transform: {
+            queryTransform: { removeParams: ["udm"] }
+          }
+        }
       },
       condition: {
-        regexFilter: "^https://(www\\.)?google\\.com/(search|webhp)?\\?([^#]*&)?(udm=[1-9][0-9]*|tbm=[a-z]+)(&|$)",
+        regexFilter: "^https://(www\\.)?google\\.com/(search|webhp)?\\?([^#]*&)?udm=[^&#]*&([^#]*&)?udm=",
+        // Google and Chrome's queryTransform both read parameter names case-sensitively. Matching UDM=
+        // here would redirect to the same URL, and that no-op would keep rule 130 from setting Web.
+        isUrlFilterCaseSensitive: true,
         resourceTypes: [RESOURCE_MAIN_FRAME]
       }
     });
@@ -733,6 +806,30 @@ function buildDynamicRules(policy) {
       },
       condition: {
         regexFilter: "^https://(www\\.)?google\\.com/(search|webhp)?\\?([^#]*&)?q=[^&#]",
+        resourceTypes: [RESOURCE_MAIN_FRAME]
+      }
+    });
+  }
+  for (const tab of getHiddenTabs(policy)) {
+    const values = [`udm=(${tab.udm.join("|")})`];
+    if (tab.tbm.length > 0) {
+      values.push(`tbm=(${tab.tbm.join("|")})`);
+    }
+    rules.push({
+      id: tab.ruleId,
+      priority: 43,
+      action: {
+        type: ACTION_REDIRECT,
+        redirect: {
+          transform: {
+            path: "/search",
+            queryTransform: policy.forceWebOnlySearch ? { addOrReplaceParams: [{ key: "udm", value: "14" }], removeParams: ["tbm"] } : { removeParams: ["udm", "tbm"] }
+          }
+        }
+      },
+      condition: {
+        regexFilter: `^https://(www\\.)?google\\.com/(search|webhp)?\\?([^#]*&)?(${values.join("|")})(&|$)`,
+        isUrlFilterCaseSensitive: true,
         resourceTypes: [RESOURCE_MAIN_FRAME]
       }
     });
@@ -834,6 +931,10 @@ function toContentPolicy(policy) {
     blockAiModeNavigation: policy.blockAiModeNavigation,
     forceWebOnlySearch: policy.forceWebOnlySearch,
     hideAuxiliaryAiFeatures: policy.hideAuxiliaryAiFeatures,
+    hideForumsTab: policy.hideForumsTab,
+    hideShortVideosTab: policy.hideShortVideosTab,
+    hideShoppingTab: policy.hideShoppingTab,
+    hideVideosTab: policy.hideVideosTab,
     gradeBand: policy.gradeBand,
     isManaged: policy.isManaged,
     extraHideSelectors: {
@@ -862,11 +963,11 @@ function getExtensionVersion() {
   if (typeof chrome !== "undefined" && chrome.runtime?.getManifest) {
     return chrome.runtime.getManifest().version;
   }
-  return "1.0.1";
+  return "1.0.2";
 }
 function sanitizeLocalOverridesInput(raw) {
   const clean = {};
-  for (const key of FEATURE_TOGGLE_KEYS) {
+  for (const key of ALL_TOGGLE_KEYS) {
     if (typeof raw[key] === "boolean") {
       clean[key] = raw[key];
     }

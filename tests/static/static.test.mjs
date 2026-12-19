@@ -122,7 +122,8 @@ equivalent("S-05a", "CSS guard: shared.css has the global [hidden]:not([hidden=\
 
 equivalent("S-05b", "CSS guard: static-guard.css has no selector list mixing :has( with other selectors", (target) => {
   const css = readFileSync(path.join(target.dir, "content/static-guard.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-  const mixed = [...css.matchAll(/([^{}]+)\{/g)].map((m) => m[1].split(",")).filter((list) => list.length > 1 && list.some((s) => s.includes(":has(")));
+  // Quoted values are emptied first: a comma inside an aria-label doesn't separate selectors.
+  const mixed = [...css.matchAll(/([^{}]+)\{/g)].map((m) => m[1].replace(/"[^"]*"/g, '""').split(",")).filter((list) => list.length > 1 && list.some((s) => s.includes(":has(")));
   assert.equal(mixed.length, 0, `${mixed.length} mixed :has() selector list(s)`);
   return true;
 }, { bp: "BP-10" });

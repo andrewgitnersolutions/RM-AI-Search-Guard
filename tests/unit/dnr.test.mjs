@@ -24,9 +24,9 @@ equivalent("U-05", "DNR rules for blockAiModeNavigation × forceWebOnlySearch; m
     neither: rulesFor(sw, false, false),
     masterOff: rulesFor(sw, true, true, false),
   };
-  assert.deepEqual(ids(out.both), [101, 102, 110, 111, 112, 120, 130]);
+  assert.deepEqual(ids(out.both), [101, 102, 110, 111, 112, 120, 122, 123, 121, 130]);
   assert.deepEqual(ids(out.blockOnly), [101, 102, 110, 111, 112]);
-  assert.deepEqual(ids(out.forceOnly), [120, 130]);
+  assert.deepEqual(ids(out.forceOnly), [120, 122, 123, 121, 130]);
   assert.deepEqual(ids(out.neither), []);
   assert.deepEqual(out.masterOff, []);
   for (const r of out.both) {
@@ -196,6 +196,77 @@ equivalent("U-07b", "content script: popstate and pageshow into an AI Mode URL e
   out.cooldownRecovery = [...retryCs.replaced];
   return out;
 }, { bp: "BP-05" });
+
+const G = "https://www.google.com/search";
+const ALL_TABS = { hideForumsTab: true, hideShortVideosTab: true, hideShoppingTab: true, hideVideosTab: true };
+// FRAGILE(google-dom, last verified 2026-12-18): URL parameters that open each hideable tab.
+const TAB_PARAMS = {
+  hideForumsTab: ["udm=forums", "udm=18"],
+  hideShortVideosTab: ["udm=short_vids", "udm=39"],
+  hideShoppingTab: ["udm=28", "tbm=shop"],
+  hideVideosTab: ["udm=vids", "udm=7", "tbm=vid"],
+};
+
+equivalent("U-37", "Web-only search keeps every known tab (word and number forms) and sends unknown, wrong-case or repeated udm values to Web", (target) => {
+  const sw = loadServiceWorker(target);
+  const rules = rulesFor(sw, true, true);
+  const kept = ["udm=web", "udm=books", "udm=1", "udm=2", "udm=12", "udm=14", "udm=36", "tbm=isch", "tbm=nws", "tbm=bks", ...Object.values(TAB_PARAMS).flat()];
+  for (const p of kept) {
+    const r = simulate(rules, `${G}?q=x&${p}`);
+    assert.equal(r.url, `${G}?q=x&${p}`, `${p} must be left alone`);
+  }
+  const forced = ["udm=99", "udm=ai", "udm=VIDS", "udm=141", "udm=2&udm=99", "udm=99&udm=2", "udm=2&x=1&udm=99", "udm=%39%39", "UDM=2&UDM=9", "UDM=forums"];
+  const out = {};
+  for (const p of forced) {
+    const r = simulate(rules, `${G}?q=x&${p}`);
+    out[p] = r;
+    assert.deepEqual(new URL(r.url).searchParams.getAll("udm"), ["14"], `${p} must end on Web`);
+    assert.ok(r.hops <= 2, `${p} took ${r.hops} hops`);
+  }
+  // Google gives a known tbm priority over udm, so dropping the repeated udm leaves plain News (live 2026-12-18).
+  assert.equal(simulate(rules, `${G}?q=x&tbm=nws&udm=2&udm=99`).url, `${G}?q=x&tbm=nws`);
+  // Allowing AI Mode while forcing Web must still let AI Mode open, as before.
+  assert.equal(simulate(rulesFor(sw, false, true), `${G}?q=x&udm=50`).url, `${G}?q=x&udm=50`);
+  return out;
+});
+
+equivalent("U-38", "hidden search tabs: no rules unless on; each toggle redirects only its own tab; in-page navigation matches DNR; AI Mode still wins", async (target) => {
+  const sw = loadServiceWorker(target);
+  const build = (extra, force) => plain(sw.ctx.buildDynamicRules({ ...BASE, blockAiModeNavigation: true, forceWebOnlySearch: force, ...extra }));
+  const tabIds = (rules) => rules.map((r) => r.id).filter((id) => id >= 140);
+  assert.deepEqual(tabIds(build({}, true)), [], "missing toggles mean off");
+  assert.deepEqual(tabIds(build(Object.fromEntries(Object.keys(ALL_TABS).map((k) => [k, false])), true)), []);
+  assert.deepEqual(plain(sw.ctx.buildDynamicRules({ ...BASE, ...ALL_TABS, masterEnabled: false })), []);
+  const out = {};
+  for (const force of [true, false]) {
+    const clean = force ? `${G}?q=x&udm=14` : `${G}?q=x`;
+    for (const key of Object.keys(TAB_PARAMS)) {
+      const rules = build({ [key]: true }, force);
+      for (const [other, params] of Object.entries(TAB_PARAMS)) {
+        for (const p of params) {
+          const from = `${G}?q=x&${p}`;
+          const r = simulate(rules, from);
+          assert.equal(r.url, other === key ? clean : from, `${key}, force=${force}: ${p}`);
+          assert.ok(r.hops <= 2);
+        }
+      }
+    }
+    const all = build(ALL_TABS, force);
+    for (const p of ["udm=2", "tbm=nws", "udm=books", "udm=14"]) assert.equal(simulate(all, `${G}?q=x&${p}`).url, `${G}?q=x&${p}`, `${p} untouched`);
+    assert.equal(simulate(all, `${G}?q=x&udm=50`).url, `${clean}#rm_sg_aimode`);
+    out[force] = tabIds(all);
+    for (const p of [...Object.values(TAB_PARAMS).flat(), "udm=2", "udm=books"]) {
+      const from = `${G}?q=x&${p}`;
+      const cs = loadContentScript(target, { href: from });
+      await cs.flush();
+      cs.policyRequests[0]?.({ ...BASE, ...ALL_TABS, blockAiModeNavigation: true, forceWebOnlySearch: force, isManaged: false });
+      await cs.flush();
+      const expected = simulate(all, from).url;
+      assert.equal(cs.replaced[0] ?? from, expected, `in-page copy, force=${force}: ${p}`);
+    }
+  }
+  return out;
+});
 
 test("X-04 DNR simulator: regexFilter is case-insensitive by default; isUrlFilterCaseSensitive:true is honored", () => {
   const rule = (extra) => [{

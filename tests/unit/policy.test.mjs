@@ -169,3 +169,25 @@ equivalent("U-04b", "extraHideSelectors: partial objects, unknown keys, bounds (
 
   return { partial: partial.policy.extraHideSelectors, emptyKeys: Object.keys(emptyJson), filledExtra: filledJson.extraHideSelectors, nbspSelectors: nbspPolicy.policy.extraHideSelectors.overview };
 }, { bp: "BP-04" });
+
+equivalent("U-39", "tab toggles are off with no policy, an existing policy or an invalid value; on only when set to true; generator JSON names them only when on", async (target) => {
+  const sw = loadServiceWorker(target);
+  const KEYS = ["hideForumsTab", "hideShortVideosTab", "hideShoppingTab", "hideVideosTab"];
+  const pick = (policy) => Object.fromEntries(KEYS.map((k) => [k, policy[k]]));
+  const off = Object.fromEntries(KEYS.map((k) => [k, false]));
+  for (const installType of INSTALL_TYPES) {
+    assert.deepEqual(pick(parse(sw, {}, null, installType).policy), off, `${installType}: no policy`);
+    assert.deepEqual(pick(parse(sw, VALID_MANAGED, null, installType).policy), off, `${installType}: policy written before tab toggles existed`);
+  }
+  const invalid = parse(sw, { hideForumsTab: "true" }, null).policy;
+  assert.equal(invalid.hideForumsTab, false);
+  assert.ok(invalid.invalidFields.includes("hideForumsTab"));
+  assert.equal(invalid.hideAiOverviews, true, "AI protections stay on");
+  const one = parse(sw, { hideShoppingTab: true }, null).policy;
+  assert.deepEqual(pick(one), { ...off, hideShoppingTab: true });
+  const { formatAdminConsolePolicyJson } = await import(pathToFileURL(path.join(target.dir, "ui/options.js")).href);
+  const json = formatAdminConsolePolicyJson({ gradeBand: "K-2", masterEnabled: true, ...off, hideForumsTab: true });
+  assert.deepEqual(KEYS.filter((k) => k in json), ["hideForumsTab"]);
+  assert.deepEqual(plain(json.hideForumsTab), { Value: true });
+  return { one: pick(one), invalid: pick(invalid) };
+});

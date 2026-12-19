@@ -168,6 +168,82 @@ html[data-rmsg-hide-aimode="1"] button[jsname="B6rgad"] {
   padding: 0 !important;
 }
 
+/* Homepage AI entry points: search-box + menu, left rail (AI Mode threads and history) and prompt chips. */
+/* FRAGILE(google-dom, last verified 2026-12-18): same selectors as google-dom.json aiModeUi. Never match the
+   + button by its jsname (oYxtQd): the More, Any time and All results menus share it. */
+html[data-rmsg-hide-aimode="1"] button[aria-label="New thread" i],
+html[data-rmsg-hide-aimode="1"] button[aria-label="Open sidebar" i],
+html[data-rmsg-hide-aimode="1"]:lang(es) button[aria-label="Nueva conversación" i],
+html[data-rmsg-hide-aimode="1"]:lang(es) button[aria-label="Abrir barra lateral" i] {
+  display: none !important;
+  visibility: hidden !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+html[data-rmsg-hide-aimode="1"] div[role="button"][aria-label="Add files, tools, and select a model" i]:not([name="q"]):not(#main):not(#cnt):not(#rcnt):not(#center_col):not(#search):not(#rso):not(#botstuff):not(#top_nav):not(#searchform):not(form[role="search"]):not(textarea[name="q"]):not(input[name="q"]):not(:has(#main)):not(:has(#cnt)):not(:has(#rcnt)):not(:has(#center_col)):not(:has(#search)):not(:has(#rso)):not(:has(#botstuff)):not(:has(#top_nav)):not(:has(#searchform)):not(:has(form[role="search"])):not(:has(textarea[name="q"])):not(:has(input[name="q"])):not(:has(a > h3)):not(:has(a h3)):not(:has(h3.LC20lb)) {
+  display: none !important;
+  visibility: hidden !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+html[data-rmsg-hide-aimode="1"]:lang(es) div[role="button"][aria-label="Agregar archivos o herramientas, y seleccionar un modelo" i]:not([name="q"]):not(#main):not(#cnt):not(#rcnt):not(#center_col):not(#search):not(#rso):not(#botstuff):not(#top_nav):not(#searchform):not(form[role="search"]):not(textarea[name="q"]):not(input[name="q"]):not(:has(#main)):not(:has(#cnt)):not(:has(#rcnt)):not(:has(#center_col)):not(:has(#search)):not(:has(#rso)):not(:has(#botstuff)):not(:has(#top_nav)):not(:has(#searchform)):not(:has(form[role="search"])):not(:has(textarea[name="q"])):not(:has(input[name="q"])):not(:has(a > h3)):not(:has(a h3)):not(:has(h3.LC20lb)) {
+  display: none !important;
+  visibility: hidden !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+html[data-rmsg-hide-aimode="1"] div[role="button"][jsname="pLYtdd"]:not([name="q"]):not(#main):not(#cnt):not(#rcnt):not(#center_col):not(#search):not(#rso):not(#botstuff):not(#top_nav):not(#searchform):not(form[role="search"]):not(textarea[name="q"]):not(input[name="q"]):not(:has(#main)):not(:has(#cnt)):not(:has(#rcnt)):not(:has(#center_col)):not(:has(#search)):not(:has(#rso)):not(:has(#botstuff)):not(:has(#top_nav)):not(:has(#searchform)):not(:has(form[role="search"])):not(:has(textarea[name="q"])):not(:has(input[name="q"])):not(:has(a > h3)):not(:has(a h3)):not(:has(h3.LC20lb)) {
+  display: none !important;
+  visibility: hidden !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+html[data-rmsg-hide-aimode="1"] div[role="button"][jsname="KrqAEf"]:not([name="q"]):not(#main):not(#cnt):not(#rcnt):not(#center_col):not(#search):not(#rso):not(#botstuff):not(#top_nav):not(#searchform):not(form[role="search"]):not(textarea[name="q"]):not(input[name="q"]):not(:has(#main)):not(:has(#cnt)):not(:has(#rcnt)):not(:has(#center_col)):not(:has(#search)):not(:has(#rso)):not(:has(#botstuff)):not(:has(#top_nav)):not(:has(#searchform)):not(:has(form[role="search"])):not(:has(textarea[name="q"])):not(:has(input[name="q"])):not(:has(a > h3)):not(:has(a h3)):not(:has(h3.LC20lb)) {
+  display: none !important;
+  visibility: hidden !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+html[data-rmsg-hide-aimode="1"] div[role="button"][jsname="aG66rb"]:not([name="q"]):not(#main):not(#cnt):not(#rcnt):not(#center_col):not(#search):not(#rso):not(#botstuff):not(#top_nav):not(#searchform):not(form[role="search"]):not(textarea[name="q"]):not(input[name="q"]):not(:has(#main)):not(:has(#cnt)):not(:has(#rcnt)):not(:has(#center_col)):not(:has(#search)):not(:has(#rso)):not(:has(#botstuff)):not(:has(#top_nav)):not(:has(#searchform)):not(:has(form[role="search"])):not(:has(textarea[name="q"])):not(:has(input[name="q"])):not(:has(a > h3)):not(:has(a h3)):not(:has(h3.LC20lb)) {
+  display: none !important;
+  visibility: hidden !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+html[data-rmsg-hide-aimode="1"] div[role="button"][jsname="jBLsOd"]:not([name="q"]):not(#main):not(#cnt):not(#rcnt):not(#center_col):not(#search):not(#rso):not(#botstuff):not(#top_nav):not(#searchform):not(form[role="search"]):not(textarea[name="q"]):not(input[name="q"]):not(:has(#main)):not(:has(#cnt)):not(:has(#rcnt)):not(:has(#center_col)):not(:has(#search)):not(:has(#rso)):not(:has(#botstuff)):not(:has(#top_nav)):not(:has(#searchform)):not(:has(form[role="search"])):not(:has(textarea[name="q"])):not(:has(input[name="q"])):not(:has(a > h3)):not(:has(a h3)):not(:has(h3.LC20lb)) {
+  display: none !important;
+  visibility: hidden !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
 /* Auxiliary AI Features (Search Labs, Google Lens search bar trigger, AI follow-ups) */
 /* FRAGILE(google-dom, last verified 2026-11-21): Search by image / Búsqueda por imagen, aim-mars-input-plate, Ask anything / Haz una pregunta confirmed on live Google; labs.google.com and data-base-lens-url kept as legacy fallbacks. */
 html[data-rmsg-hide-aux="1"] a[href*="labs.google.com"] {
@@ -267,7 +343,8 @@ html[data-rmsg-hide-aux="1"]:lang(es) [aria-label*="Haz una pregunta" i]:not([na
    also sets an inline display:none and undoes it when the policy turns the category off. */
 html[data-rmsg-hide-overviews="1"] [data-rmsg-hidden="overview"],
 html[data-rmsg-hide-aimode="1"] [data-rmsg-hidden="aimode"],
-html[data-rmsg-hide-aux="1"] [data-rmsg-hidden="aux"] {
+html[data-rmsg-hide-aux="1"] [data-rmsg-hidden="aux"],
+html[data-rmsg-hide-tabs="1"] [data-rmsg-hidden="tabs"] {
   display: none !important;
   visibility: hidden !important;
   height: 0 !important;

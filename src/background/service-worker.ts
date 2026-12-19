@@ -7,7 +7,7 @@
  * Shared with: background/dnr-rules.ts, background/messages.ts, shared/*.
  */
 
-import { FEATURE_TOGGLE_KEYS, STORAGE_KEYS, VALID_GRADE_BANDS } from "../shared/defaults";
+import { ALL_TOGGLE_KEYS, STORAGE_KEYS, VALID_GRADE_BANDS } from "../shared/defaults";
 import { getTodayDateBucket } from "../shared/errors";
 import { isUnlockableInstall, parsePolicy } from "../shared/policy";
 import { incrementTelemetryMetrics, readLocalOverrides, readManagedPolicyRaw, readTelemetryState, recordDiagnosticEntry, resetLocalTelemetry, mergeLocalOverrides } from "../shared/storage";
@@ -55,7 +55,7 @@ function getExtensionVersion(): string {
  */
 function sanitizeLocalOverridesInput(raw: RawRecord): RawRecord {
   const clean: Record<string, unknown> = {};
-  for (const key of FEATURE_TOGGLE_KEYS) {
+  for (const key of ALL_TOGGLE_KEYS) {
     if (typeof raw[key] === "boolean") {
       clean[key] = raw[key];
     }

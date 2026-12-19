@@ -18,7 +18,7 @@ const FIXTURES = path.join(ROOT, "tests/browser/fixtures");
  * @returns {string | null} Fixture file name, or null for a 404.
  */
 function fixtureFor(url) {
-  if (url.pathname === "/") return "home.html";
+  if (url.pathname === "/") return `${url.searchParams.get("fixture") || "home"}.html`;
   if (url.pathname === "/search") return `${url.searchParams.get("fixture") || "serp"}.html`;
   return null;
 }

@@ -1,22 +1,24 @@
 /**
- * DOM matching and hiding engine: collects AI Overview, AI Mode and auxiliary AI candidates
- * and hides them, guarded by the Organic Results Safety Guard (isUnsafeToHide).
+ * DOM matching and hiding engine: collects AI Overview, AI Mode and auxiliary AI candidates, plus
+ * any search tabs the district chose to hide, and hides them, guarded by the Organic Results Safety Guard (isUnsafeToHide).
  * Runs in: content script on google.com (isolated world).
  * Must never: read or report page text beyond fixed label comparisons, or hide core search UI.
  * Don't weaken isUnsafeToHide (AGENTS.md hard rule).
- * Shared with: shared/policy.ts, shared/selectors.ts, content/content.ts.
+ * Shared with: shared/policy.ts, shared/search-tabs.ts, shared/selectors.ts, content/content.ts.
  */
 
 import { trimCssWhitespace } from "../shared/policy";
+import { getHiddenTabs, matchTabUrl } from "../shared/search-tabs";
+import type { SearchTab } from "../shared/search-tabs";
 import { SELECTORS, resolveUiLanguage } from "../shared/selectors";
 import type { SupportedUiLanguage } from "../shared/selectors";
-import type { ExtraHideSelectors, PolicyError, Toggles } from "../shared/types";
+import type { ExtraHideSelectors, PolicyError, RuntimeToggles, Toggles } from "../shared/types";
 
 /** Policy toggles plus optional managed extraHideSelectors (BP-04). */
-export type SweepPolicy = Toggles & { extraHideSelectors?: ExtraHideSelectors };
+export type SweepPolicy = RuntimeToggles & { extraHideSelectors?: ExtraHideSelectors };
 
 /** Which policy toggle an element was hidden under (stored in data-rmsg-hidden). */
-export type HideCategory = "overview" | "aimode" | "aux";
+export type HideCategory = "overview" | "aimode" | "aux" | "tabs";
 
 /** Page-key sets used to count each hidden category at most once per page (BP-14). */
 export interface SeenCategoryPages {
@@ -53,6 +55,10 @@ function buildLocaleSets(lang: SupportedUiLanguage) {
     ...SELECTORS.tier1.aiOverviews.directSelectors,
     ...SELECTORS.tier1.aiOverviews.localizedDirectSelectors.en
   ];
+  const aiModeDirectSelectors = [
+    ...SELECTORS.tier1.aiModeUi.directSelectors,
+    ...SELECTORS.tier1.aiModeUi.localizedDirectSelectors.en
+  ];
   const auxDirectSelectors = [
     ...SELECTORS.tier1.auxiliaryAi.directSelectors,
     ...SELECTORS.tier1.auxiliaryAi.localizedDirectSelectors.en
@@ -68,6 +74,7 @@ function buildLocaleSets(lang: SupportedUiLanguage) {
       aiAttributionMarkers.add(text);
     }
     overviewDirectSelectors.push(...SELECTORS.tier1.aiOverviews.localizedDirectSelectors.es);
+    aiModeDirectSelectors.push(...SELECTORS.tier1.aiModeUi.localizedDirectSelectors.es);
     auxDirectSelectors.push(...SELECTORS.tier1.auxiliaryAi.localizedDirectSelectors.es);
   }
   return {
@@ -75,6 +82,7 @@ function buildLocaleSets(lang: SupportedUiLanguage) {
     aiModeExactTexts,
     aiAttributionMarkers,
     overviewDirectCombined: overviewDirectSelectors.join(", "),
+    aiModeDirectCombined: aiModeDirectSelectors.join(", "),
     auxDirectCombined: auxDirectSelectors.join(", ")
   };
 }
@@ -88,7 +96,6 @@ const LOCALE_SETS: Record<SupportedUiLanguage, ReturnType<typeof buildLocaleSets
 // of looping per selector string (BP-09).
 const OVERVIEW_HEADING_COMBINED = SELECTORS.tier1.aiOverviews.headingSelectors.join(", ");
 const OVERVIEW_TIER2_COMBINED = SELECTORS.tier2.aiOverviews.join(", ");
-const AI_MODE_DIRECT_COMBINED = SELECTORS.tier1.aiModeUi.directSelectors.join(", ");
 const AI_MODE_TEXT_COMBINED = SELECTORS.tier1.aiModeUi.textCandidateSelectors.join(", ");
 const AI_MODE_TIER2_COMBINED = SELECTORS.tier2.aiModeUi.join(", ");
 const AUX_PAA_COMBINED = SELECTORS.tier1.auxiliaryAi.paaCardSelectors.join(", ");
@@ -193,11 +200,11 @@ export function createSafetyGuardCache(doc: Document): SafetyGuardCache {
 /**
  * Organic Results Safety Guard: refuse to hide core search UI or a block of organic results.
  * Protects landmark tags and IDs, the search box, and any element holding 3+ organic results;
- * AI Overview and AI Mode candidates are refused at 1 organic result (BP-08). Don't weaken this (AGENTS.md
+ * AI Overview, AI Mode and search-tab candidates are refused at 1 organic result (BP-08). Don't weaken this (AGENTS.md
  * hard rule).
  * @param el - Candidate element.
  * @param doc - Owning document (defaults to el.ownerDocument).
- * @param category - What the candidate would be hidden as; "overview" and "aimode" use the stricter threshold.
+ * @param category - What the candidate would be hidden as; "overview", "aimode" and "tabs" use the stricter threshold.
  * Omitted, the general threshold applies.
  * @param cache - Optional per-sweep snapshot from createSafetyGuardCache().
  * @returns true if the element must not be hidden. Query errors are ignored so the remaining checks still run.
@@ -263,7 +270,7 @@ export function isUnsafeToHide(
     }
   }
   try {
-    const threshold = category === "overview" || category === "aimode" ? SELECTORS.safetyGuard.overviewOrganicResultThreshold : SELECTORS.safetyGuard.organicResultThreshold;
+    const threshold = category === "overview" || category === "aimode" || category === "tabs" ? SELECTORS.safetyGuard.overviewOrganicResultThreshold : SELECTORS.safetyGuard.organicResultThreshold;
     if (threshold <= 1) {
       if (el.querySelector(SELECTORS.safetyGuard.organicResultSelector) !== null) {
         return true;
@@ -300,10 +307,10 @@ function syncRootPolicyAttr(root: Element, attr: string, enabled: boolean): void
 /**
  * Set or remove the html[data-rmsg-hide-*] attributes that static-guard.css keys on.
  * @param doc - Page document.
- * @param policy - Effective policy; masterEnabled false removes all three.
+ * @param policy - Effective policy; masterEnabled false removes them all.
  * @returns Nothing. No-op when there is no documentElement yet.
  */
-export function applyPolicyAttributes(doc: Document, policy: Toggles): void {
+export function applyPolicyAttributes(doc: Document, policy: RuntimeToggles): void {
   const root = doc.documentElement;
   if (!root) {
     return;
@@ -312,11 +319,13 @@ export function applyPolicyAttributes(doc: Document, policy: Toggles): void {
     syncRootPolicyAttr(root, "data-rmsg-hide-overviews", false);
     syncRootPolicyAttr(root, "data-rmsg-hide-aimode", false);
     syncRootPolicyAttr(root, "data-rmsg-hide-aux", false);
+    syncRootPolicyAttr(root, "data-rmsg-hide-tabs", false);
     return;
   }
   syncRootPolicyAttr(root, "data-rmsg-hide-overviews", policy.hideAiOverviews);
   syncRootPolicyAttr(root, "data-rmsg-hide-aimode", policy.hideAiModeUi);
   syncRootPolicyAttr(root, "data-rmsg-hide-aux", policy.hideAuxiliaryAiFeatures);
+  syncRootPolicyAttr(root, "data-rmsg-hide-tabs", getHiddenTabs(policy).length > 0);
 }
 
 /**
@@ -379,7 +388,7 @@ export function restoreElementVisibility(el: Element): void {
   el.removeAttribute("data-rmsg-prev-display-priority");
 }
 
-const ALL_HIDDEN_CATEGORIES_SELECTOR = '[data-rmsg-hidden="overview"], [data-rmsg-hidden="aimode"], [data-rmsg-hidden="aux"]';
+const ALL_HIDDEN_CATEGORIES_SELECTOR = '[data-rmsg-hidden="overview"], [data-rmsg-hidden="aimode"], [data-rmsg-hidden="aux"], [data-rmsg-hidden="tabs"]';
 
 /**
  * Active hide-marker filter derived from policy so inactive or spoofed data-rmsg-hidden
@@ -391,16 +400,16 @@ export interface ActiveHiddenFilter {
 }
 
 const ALL_ACTIVE_HIDDEN_FILTER: ActiveHiddenFilter = {
-  categories: /* @__PURE__ */ new Set(["overview", "aimode", "aux"]),
+  categories: /* @__PURE__ */ new Set(["overview", "aimode", "aux", "tabs"]),
   selector: ALL_HIDDEN_CATEGORIES_SELECTOR
 };
 
 /**
  * Build the active hide-marker filter for a policy.
- * @param policy - Optional policy toggles; omitted defaults to all three categories.
+ * @param policy - Optional policy toggles; omitted defaults to every category.
  * @returns Enabled category set and combined selector. Pure; never throws.
  */
-export function getActiveHiddenFilter(policy?: Toggles): ActiveHiddenFilter {
+export function getActiveHiddenFilter(policy?: RuntimeToggles): ActiveHiddenFilter {
   if (!policy) {
     return ALL_ACTIVE_HIDDEN_FILTER;
   }
@@ -420,6 +429,10 @@ export function getActiveHiddenFilter(policy?: Toggles): ActiveHiddenFilter {
   if (policy.hideAuxiliaryAiFeatures) {
     categories.add("aux");
     parts.push('[data-rmsg-hidden="aux"]');
+  }
+  if (getHiddenTabs(policy).length > 0) {
+    categories.add("tabs");
+    parts.push('[data-rmsg-hidden="tabs"]');
   }
   return { categories, selector: parts.join(", ") };
 }
@@ -451,7 +464,7 @@ export function unhideAllElements(doc: Document): void {
 /**
  * Restore elements hidden under one category after that toggle turns off.
  * @param doc - Page document.
- * @param category - "overview" | "aimode" | "aux".
+ * @param category - "overview" | "aimode" | "aux" | "tabs".
  * @returns Nothing. No-op when no owned or marked elements exist under that category.
  */
 export function unhideCategoryElements(doc: Document, category: HideCategory): void {
@@ -501,7 +514,7 @@ export function hideElement(el: Element, category: HideCategory): void {
 /**
  * Check whether an element or an ancestor is already hidden under an active category.
  * @param el - Element.
- * @param activeHidden - Active category filter (defaults to all three valid categories).
+ * @param activeHidden - Active category filter (defaults to every valid category).
  * @returns true if hidden under an enabled category. Pure DOM check; never throws.
  */
 export function isAlreadyHidden(el: Element, activeHidden: ActiveHiddenFilter = ALL_ACTIVE_HIDDEN_FILTER): boolean {
@@ -786,7 +799,7 @@ export function promoteAiModeTarget(
 }
 
 /**
- * Collect AI Mode buttons, tabs and prompts from links, exact label text, Tier 2 selectors and extras.
+ * Collect AI Mode buttons, tabs and prompts from links, localized aria-labels, exact label text, Tier 2 selectors and extras.
  * @param doc - Page document.
  * @param errors - Collector for selector errors.
  * @param guardCache - Optional per-sweep safety-guard cache.
@@ -805,8 +818,8 @@ export function collectAiModeUiCandidates(
 ): Element[] {
   const candidates: Element[] = [];
   const localeSet = LOCALE_SETS[lang];
-  if (AI_MODE_DIRECT_COMBINED) {
-    for (const el of safeQueryAll(doc, AI_MODE_DIRECT_COMBINED, errors)) {
+  if (localeSet.aiModeDirectCombined) {
+    for (const el of safeQueryAll(doc, localeSet.aiModeDirectCombined, errors)) {
       if (!isAlreadyHidden(el, activeHidden)) {
         candidates.push(promoteAiModeTarget(el, doc, guardCache));
       }
@@ -928,6 +941,57 @@ export function collectAuxAiCandidates(
   }
   if (extraSelectors && extraSelectors.length > 0) {
     candidates.push(...collectExtraSelectorCandidates(doc, extraSelectors, errors, activeHidden));
+  }
+  return candidates;
+}
+
+/**
+ * Check that an element hidden as a tab still holds only one link, and that the link still opens a
+ * hidden tab. Google can reuse a menu row after the first sweep.
+ * @param el - Element marked data-rmsg-hidden="tabs".
+ * @param tabs - Tabs the policy hides.
+ * @param base - Base URL for relative links.
+ * @returns true if it should stay hidden. Pure DOM check; never throws.
+ */
+function isStillHiddenTab(el: Element, tabs: readonly SearchTab[], base: string): boolean {
+  const links = el.matches("a[href]") ? [el] : Array.from(el.querySelectorAll("a[href]"));
+  return links.length === 1 && matchTabUrl(links[0].getAttribute("href") ?? "", tabs, base) !== null;
+}
+
+/**
+ * Collect the search tabs a policy hides. Only links inside Google's tab row count, matched by
+ * where they go, so a result titled "Forums" or a video link in the results is never touched.
+ * @param doc - Page document.
+ * @param errors - Collector for selector errors.
+ * @param tabs - Tabs to hide (getHiddenTabs()).
+ * @param guardCache - Optional per-sweep safety-guard cache.
+ * @param activeHidden - Active category hide-marker filter.
+ * @returns Candidate elements (unvetted): the tab's outermost list item that holds only this link and is
+ * safe to hide, else the link. The More menu nests two list items per tab; hiding only the inner one
+ * leaves a blank row.
+ */
+export function collectTabCandidates(
+  doc: Document,
+  errors: PolicyError[],
+  tabs: readonly SearchTab[],
+  guardCache?: SafetyGuardCache,
+  activeHidden: ActiveHiddenFilter = ALL_ACTIVE_HIDDEN_FILTER
+): Element[] {
+  const candidates: Element[] = [];
+  if (tabs.length === 0) {
+    return candidates;
+  }
+  for (const link of safeQueryAll(doc, SELECTORS.searchTabs.linkSelector, errors)) {
+    if (isAlreadyHidden(link, activeHidden) || !matchTabUrl(link.getAttribute("href") ?? "", tabs, doc.baseURI)) {
+      continue;
+    }
+    let target: Element = link;
+    let slot = link.closest(SELECTORS.searchTabs.itemAncestor);
+    while (slot && slot.querySelectorAll("a[href]").length === 1 && !isUnsafeToHide(slot, doc, "tabs", guardCache)) {
+      target = slot;
+      slot = slot.parentElement?.closest(SELECTORS.searchTabs.itemAncestor) ?? null;
+    }
+    candidates.push(target);
   }
   return candidates;
 }
@@ -1066,6 +1130,25 @@ export function sweepDom(
   }
   if (policy.hideAuxiliaryAiFeatures) {
     restoreUnsafeHiddenElements("aux", doc, errors, reportedUnsafe, guardCache);
+  }
+  const hiddenTabs = getHiddenTabs(policy);
+  if (hiddenTabs.length > 0) {
+    restoreUnsafeHiddenElements("tabs", doc, errors, reportedUnsafe, guardCache);
+    for (const hidden of doc.querySelectorAll('[data-rmsg-hidden="tabs"]')) {
+      if (!isStillHiddenTab(hidden, hiddenTabs, doc.baseURI)) {
+        restoreElementVisibility(hidden);
+      }
+    }
+    // No counter: the metrics count AI features only.
+    processCategoryCandidates(
+      collectTabCandidates(doc, errors, hiddenTabs, guardCache, activeHidden),
+      "tabs",
+      doc,
+      errors,
+      reportedUnsafe,
+      guardCache,
+      activeHidden
+    );
   }
   if (policy.hideAiOverviews) {
     const overviewCandidates = collectAiOverviewCandidates(

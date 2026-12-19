@@ -603,6 +603,9 @@ equivalent("B-13d", "Options: locked banner, disabled switches and disabled Rese
         resetDisabled: document.getElementById("btn-reset-metrics")?.disabled ?? null,
         // The note lives in the (inactive, until-found) Diagnostics tab, so check its own hidden flag.
         resetNoteShown: document.getElementById("reset-locked-note")?.hidden === false,
+        generatorTabShown: document.getElementById("tab-generator").checkVisibility(),
+        generatorCards: document.querySelectorAll("[data-json-output]").length,
+        generatorPanelHidden: document.getElementById("panel-generator").getAttribute("hidden"),
       }));
       assert.match(out[mode].title, /No Grade-Band Policy Yet/, `${mode}: banner`);
       assert.equal(out[mode].badge, "Locked", `${mode}: badge`);
@@ -610,6 +613,9 @@ equivalent("B-13d", "Options: locked banner, disabled switches and disabled Rese
       assert.equal(out[mode].gradeBandDisabled, true, `${mode}: grade band locked`);
       assert.equal(out[mode].resetDisabled, true, `${mode}: Reset disabled when locked (BP-07)`);
       assert.equal(out[mode].resetNoteShown, true, `${mode}: locked-reset note shown`);
+      assert.equal(out[mode].generatorTabShown, false, `${mode}: generator tab hidden from students`);
+      assert.equal(out[mode].generatorCards, 0, `${mode}: generator not built`);
+      assert.equal(out[mode].generatorPanelHidden, "", `${mode}: panel not findable with Ctrl+F`);
       await page.close();
     }
     return out;
@@ -823,3 +829,192 @@ equivalent("B-18", "Unsupported UI language (hl=fr): structural hiding still wor
     assert.equal(langEntries[0].count, 1, "unsupported language warning should log once per day across reloads");
     return { vis, langEntry: langEntries[0] };
   }), { bp: "BP-03" });
+
+const TAB_IDS = ["tab-videos", "tab-short", "tab-forums", "tab-shopping"];
+
+equivalent("B-23", "search tabs show by default; turning toggles on hides only those tabs at once, keeps results and other tabs, and turning them off restores them", (target) =>
+  withBrowser(target, async (b) => {
+    const page = await b.context.newPage();
+    await page.goto("https://www.google.com/search?q=x&udm=14");
+    await settle(page);
+    const byDefault = await visibilityById(page);
+    for (const id of TAB_IDS) assert.equal(byDefault[id], true, `${id} must show by default`);
+    await setOverrides(b, { hideForumsTab: true, hideShoppingTab: true });
+    await page.waitForFunction(() => !document.getElementById("tab-forums").checkVisibility());
+    const two = await visibilityById(page);
+    assert.deepEqual(TAB_IDS.map((id) => two[id]), [true, true, false, false]);
+    assert.equal(two["menu-forums"], false, "the whole More menu row hides, leaving no blank row");
+    assert.equal(two["menu-books"], true);
+    assert.deepEqual([two["menu-group"], two["menu-group-forums"], two["menu-group-images"]], [true, false, true], "a list item shared with another tab stays");
+    // Google reuses a hidden row: an added link must bring the row back, with only Forums hidden.
+    await page.evaluate(() => {
+      const a = document.createElement("a");
+      a.id = "late-images"; a.href = "/search?q=x&udm=2"; a.textContent = "Images";
+      document.getElementById("menu-forums-inner").append(a);
+    });
+    await page.waitForFunction(() => document.getElementById("late-images").checkVisibility());
+    assert.equal(await page.evaluate(() => document.querySelector("#menu-forums-inner a").checkVisibility()), false);
+    for (const id of [...MUST_STAY, "more-menu", "r-forums", "view-all-videos"]) assert.equal(two[id], true, `${id} should stay visible`);
+    await setOverrides(b, { hideForumsTab: false, hideShoppingTab: true, hideVideosTab: true, hideShortVideosTab: true });
+    await page.waitForFunction(() => document.getElementById("tab-forums").checkVisibility() && !document.getElementById("tab-short").checkVisibility());
+    const swapped = await visibilityById(page);
+    assert.deepEqual(TAB_IDS.map((id) => swapped[id]), [false, false, true, false]);
+    assert.equal(swapped["view-all-videos"], true, "links in the results are not tabs");
+    await setOverrides(b, { hideShoppingTab: false, hideVideosTab: false, hideShortVideosTab: false });
+    await page.waitForFunction(() => document.getElementById("tab-videos").checkVisibility());
+    const restored = await visibilityById(page);
+    for (const id of TAB_IDS) assert.equal(restored[id], true, `${id} restored`);
+    const log = (await readTelemetry(b.sw)).diagnosticLog.map((e) => e.code);
+    assert.ok(!log.includes("ERR_SAFETY_GUARD_TRIPPED") && !log.includes("ERR_DNR_SYNC_FAILED"), `unexpected diagnostics: ${log}`);
+    return { two, swapped };
+  }));
+
+equivalent("B-24", "Chromium applies the tab rules: word-form tabs survive Web-only, unknown and repeated udm go to Web, hidden tabs redirect with Web-only on and off, pushState included", (target) =>
+  withBrowser(target, async (b) => {
+    const page = await b.context.newPage();
+    const G = "https://www.google.com/search?q=x";
+    const visit = async (params) => {
+      await page.goto(`${G}&${params}`);
+      await settle(page);
+      return page.url();
+    };
+    const out = {};
+    for (const p of ["udm=vids", "udm=forums", "udm=short_vids", "udm=books", "udm=2"]) assert.equal(out[p] = await visit(p), `${G}&${p}`);
+    for (const p of ["udm=99", "udm=VIDS", "udm=2&udm=99", "udm=99&udm=2"]) assert.equal(out[p] = await visit(p), `${G}&udm=14`, p);
+    for (const p of ["UDM=2&UDM=9", "udm=2&UDM=1&UDM=9", "UDM=forums"]) {
+      const expected = p.startsWith("udm=2") ? `${G}&${p}` : `${G}&${p}&udm=14`;
+      assert.equal(out[p] = await visit(p), expected, p);
+    }
+    const all = { hideForumsTab: true, hideShortVideosTab: true, hideShoppingTab: true, hideVideosTab: true };
+    await setOverrides(b, all);
+    // Every rule installed together: Chrome rejects the whole set if one regex is invalid or too large.
+    const ids = await b.sw.evaluate(async () => (await chrome.declarativeNetRequest.getDynamicRules()).map((r) => r.id).sort((x, y) => x - y));
+    assert.deepEqual(ids, [101, 102, 110, 111, 112, 120, 121, 122, 123, 130, 140, 141, 142, 143]);
+    const blocked = ["udm=forums", "udm=18", "udm=short_vids", "udm=39", "udm=28", "tbm=shop", "udm=vids", "udm=7", "tbm=vid", "udm=forums&udm=forums"];
+    for (const p of blocked) assert.equal(await visit(p), `${G}&udm=14`, `Web-only on: ${p}`);
+    await setOverrides(b, { forceWebOnlySearch: false });
+    for (const p of blocked) assert.equal(await visit(p), G, `Web-only off: ${p}`);
+    assert.equal(await visit("udm=2"), `${G}&udm=2`);
+    await page.evaluate(() => history.pushState({}, "", "/search?q=x&udm=forums")).catch((err) => {
+      if (!/Execution context was destroyed/.test(err.message)) throw err;
+    });
+    await page.waitForURL(G, { timeout: 5000 });
+    return { ...out, ids };
+  }));
+
+equivalent("B-25", "Chrome accepts every redirect rule pattern (one refused pattern would leave no rules installed at all)", (target) =>
+  withBrowser(target, async (b) => {
+    const all = { hideForumsTab: true, hideShortVideosTab: true, hideShoppingTab: true, hideVideosTab: true };
+    const refused = [];
+    const { loadServiceWorker } = await import("../helpers/sw-harness.mjs");
+    const sw = loadServiceWorker(target);
+    for (const block of [true, false]) {
+      for (const force of [true, false]) {
+        const rules = JSON.parse(JSON.stringify(sw.ctx.buildDynamicRules({ masterEnabled: true, blockAiModeNavigation: block, forceWebOnlySearch: force, ...all })));
+        for (const r of rules) {
+          const res = await b.sw.evaluate((c) => chrome.declarativeNetRequest.isRegexSupported({ regex: c.regexFilter, isCaseSensitive: c.isUrlFilterCaseSensitive === true }), r.condition);
+          if (!res.isSupported) refused.push(`${r.id}: ${res.reason}`);
+        }
+      }
+    }
+    assert.deepEqual(refused, []);
+    return refused;
+  }));
+
+equivalent("B-26", "homepage AI entry points (+ menu, sidebar, New thread, prompt chips) are hidden in English and Spanish by CSS alone and by the sweep; search box, voice, Lucky, Settings and the results-page More menu stay", (target) =>
+  withBrowser(target, async (b) => {
+    const page = await b.context.newPage();
+    const AI = ["plus", "rail-sidebar", "rail-thread", "chip-seasonal", "chip-images", "chip-files", "chip-brainstorm", "home-aimode"];
+    const KEEP = ["q", "search-form", "voice", "chip-lucky", "rail-settings", "home-search"];
+    const out = {};
+    for (const fixture of ["home", "home-es"]) {
+      await page.goto(`https://www.google.com/?fixture=${fixture}`);
+      await settle(page);
+      const vis = await visibilityById(page);
+      for (const id of AI) assert.equal(vis[id], false, `${fixture}: ${id} should be hidden`);
+      for (const id of KEEP) assert.equal(vis[id], true, `${fixture}: ${id} should stay visible`);
+      // Strip one layer at a time: the sweep's marker must exist, and CSS alone must also hide.
+      const layers = await page.evaluate((ids) => ids.map((id) => {
+        const el = document.getElementById(id);
+        const swept = el.getAttribute("data-rmsg-hidden");
+        el.removeAttribute("data-rmsg-hidden");
+        el.style.removeProperty("display");
+        return [swept, el.checkVisibility()];
+      }), AI);
+      for (const [i, [swept, visibleWithCssOnly]] of layers.entries()) {
+        assert.equal(swept, "aimode", `${fixture}: ${AI[i]} not swept`);
+        assert.equal(visibleWithCssOnly, false, `${fixture}: ${AI[i]} not hidden by CSS alone`);
+      }
+      out[fixture] = vis;
+    }
+    // CSS must not hide a matching wrapper that holds the search box, which the JS guard also refuses.
+    const guarded = await page.evaluate(() => {
+      const wrap = document.createElement("div");
+      wrap.setAttribute("role", "button"); wrap.setAttribute("jsname", "pLYtdd");
+      wrap.innerHTML = '<textarea name="q">x</textarea>';
+      document.body.append(wrap);
+      return wrap.checkVisibility();
+    });
+    assert.equal(guarded, true, "wrapper holding the search box was hidden by CSS");
+    await page.goto("https://www.google.com/search?q=x&udm=14");
+    await settle(page);
+    assert.equal((await visibilityById(page))["more-menu"], true, "More menu shares the + button's jsname and must stay");
+    await setOverrides(b, { hideAiModeUi: false });
+    await page.goto("https://www.google.com/?fixture=home");
+    await settle(page);
+    const off = await visibilityById(page);
+    for (const id of AI) assert.equal(off[id], true, `${id} shows when hideAiModeUi is off`);
+    return out;
+  }));
+
+equivalent("B-27", "generator tab shows on an unmanaged copy; if the copy becomes managed while open it disappears, the page returns to Status and the keyboard skips it; edits survive ordinary refreshes", (target) =>
+  withBrowser(target, async (b) => {
+    const page = await b.context.newPage();
+    await page.addInitScript(() => {
+      const real = chrome.runtime.sendMessage.bind(chrome.runtime);
+      window.__managed = false;
+      chrome.runtime.sendMessage = async (msg) => {
+        const res = await real(msg);
+        if (msg?.type === "GET_DIAGNOSTIC_SNAPSHOT" && window.__managed) {
+          return { ...res, policy: { ...res.policy, isManaged: true, source: "managed" } };
+        }
+        return res;
+      };
+    });
+    await page.goto(`chrome-extension://${b.extensionId}/ui/options.html`);
+    await page.click("#tab-generator");
+    const forums = page.locator('input[data-grade-band="K-2"][data-toggle-key="hideForumsTab"]');
+    await forums.check();
+    const refresh = async () => {
+      await page.evaluate(() => {
+        document.getElementById("diag-action-status").textContent = "";
+        document.getElementById("btn-refresh-diag").click();
+      });
+      await page.waitForFunction(() => document.getElementById("diag-action-status").textContent === "Diagnostics refreshed.");
+    };
+    await refresh();
+    assert.equal(await forums.isChecked(), true, "refresh must not discard generator edits");
+    await page.evaluate(() => { window.__managed = true; });
+    await forums.focus();
+    await refresh();
+    assert.equal(await page.evaluate(() => document.activeElement.id), "tab-status", "focus moves to Status, not <body>");
+    await page.waitForFunction(() => document.getElementById("tab-generator").hidden);
+    const locked = await page.evaluate(() => ({
+      selected: document.querySelector('[role="tab"][aria-selected="true"]').id,
+      statusVisible: document.getElementById("panel-status").checkVisibility(),
+      cards: document.querySelectorAll("[data-json-output]").length,
+    }));
+    assert.deepEqual(locked, { selected: "tab-status", statusVisible: true, cards: 0 });
+    const keys = {};
+    for (const key of ["ArrowLeft", "ArrowRight", "End", "Home"]) {
+      await page.focus('[role="tab"][aria-selected="true"]');
+      await page.keyboard.press(key);
+      keys[key] = await page.evaluate(() => document.activeElement.id);
+    }
+    assert.deepEqual(keys, { ArrowLeft: "tab-diagnostics", ArrowRight: "tab-status", End: "tab-diagnostics", Home: "tab-status" });
+    await page.evaluate(() => { window.__managed = false; });
+    await refresh();
+    await page.click("#tab-generator");
+    assert.equal(await forums.isChecked(), true, "unexported edits return when the lock lifts");
+    return { locked, keys };
+  }));

@@ -73,6 +73,20 @@
     "forceWebOnlySearch",
     "hideAuxiliaryAiFeatures"
   ];
+  var TAB_TOGGLE_KEYS = [
+    "hideForumsTab",
+    "hideShortVideosTab",
+    "hideShoppingTab",
+    "hideVideosTab"
+  ];
+  var TAB_TOGGLE_DEFAULTS = {
+    hideForumsTab: false,
+    hideShortVideosTab: false,
+    hideShoppingTab: false,
+    hideVideosTab: false
+  };
+  var ALL_TOGGLE_KEYS = [...FEATURE_TOGGLE_KEYS, ...TAB_TOGGLE_KEYS];
+  var TOGGLE_DEFAULTS = { ...STRICT_LOCKDOWN_TOGGLES, ...TAB_TOGGLE_DEFAULTS };
   var STORAGE_KEYS = {
     LOCAL_OVERRIDES: "rmsg_local_overrides",
     TELEMETRY: "rmsg_telemetry",
@@ -151,7 +165,7 @@
         code: "WARN_NO_MANAGED_POLICY",
         detail: "chrome.storage.managed returned no policy keys"
       });
-      const toggles2 = { ...STRICT_LOCKDOWN_TOGGLES };
+      const toggles2 = { ...TOGGLE_DEFAULTS };
       if (!isUnlockableInstall(installType)) {
         const policy3 = {
           ...toggles2,
@@ -167,7 +181,7 @@
       let gradeBand2 = "Unassigned";
       let appliedLocalOverride = false;
       if (localRaw !== null && localRaw !== void 0 && typeof localRaw === "object") {
-        for (const key of FEATURE_TOGGLE_KEYS) {
+        for (const key of ALL_TOGGLE_KEYS) {
           if (typeof localRaw[key] === "boolean") {
             toggles2[key] = localRaw[key];
             appliedLocalOverride = true;
@@ -191,15 +205,15 @@
       return { policy: policy2, errors };
     }
     const invalidFields = [];
-    const toggles = { ...STRICT_LOCKDOWN_TOGGLES };
-    for (const key of FEATURE_TOGGLE_KEYS) {
+    const toggles = { ...TOGGLE_DEFAULTS };
+    for (const key of ALL_TOGGLE_KEYS) {
       if (key in managedRaw && managedRaw[key] !== void 0) {
         const rawValue = managedRaw[key];
         if (typeof rawValue === "boolean") {
           toggles[key] = rawValue;
         } else {
           invalidFields.push(key);
-          toggles[key] = STRICT_LOCKDOWN_TOGGLES[key];
+          toggles[key] = TOGGLE_DEFAULTS[key];
         }
       }
     }
@@ -236,6 +250,72 @@
       evaluatedAt
     };
     return { policy, errors };
+  }
+
+  // src/shared/search-tabs.ts
+  var SEARCH_TABS = [
+    { key: "hideForumsTab", ruleId: 140, udm: ["forums", "18"], tbm: [] },
+    { key: "hideShortVideosTab", ruleId: 141, udm: ["short_vids", "39"], tbm: [] },
+    { key: "hideShoppingTab", ruleId: 142, udm: ["28"], tbm: ["shop"] },
+    { key: "hideVideosTab", ruleId: 143, udm: ["vids", "7"], tbm: ["vid"] }
+  ];
+  var WEB_ONLY_ALLOWED_UDM = [
+    "web",
+    "books",
+    "1",
+    "2",
+    "12",
+    "14",
+    "36",
+    ...SEARCH_TABS.flatMap((tab) => tab.udm)
+  ];
+  var WEB_ONLY_ALLOWED_TBM = [
+    "isch",
+    "nws",
+    "bks",
+    ...SEARCH_TABS.flatMap((tab) => tab.tbm)
+  ];
+  function getHiddenTabs(policy) {
+    if (!policy.masterEnabled) {
+      return [];
+    }
+    return SEARCH_TABS.filter((tab) => policy[tab.key] === true);
+  }
+  function matchTabUrl(href, tabs, base) {
+    if (tabs.length === 0) {
+      return null;
+    }
+    let url;
+    try {
+      url = new URL(href, base);
+    } catch {
+      return null;
+    }
+    if (url.protocol !== "https:" || url.hostname !== "www.google.com" && url.hostname !== "google.com") {
+      return null;
+    }
+    if (!["/search", "/webhp", "/"].includes(url.pathname.toLowerCase())) {
+      return null;
+    }
+    const udm = url.searchParams.getAll("udm");
+    const tbm = url.searchParams.getAll("tbm");
+    const opens = tabs.some((tab) => udm.some((v) => tab.udm.includes(v)) || tbm.some((v) => tab.tbm.includes(v)));
+    return opens ? url : null;
+  }
+  function cleanHiddenTabUrl(href, policy) {
+    const url = matchTabUrl(href, getHiddenTabs(policy));
+    if (!url) {
+      return null;
+    }
+    url.pathname = "/search";
+    url.hash = "";
+    url.searchParams.delete("tbm");
+    if (policy.forceWebOnlySearch) {
+      url.searchParams.set("udm", "14");
+    } else {
+      url.searchParams.delete("udm");
+    }
+    return url.href;
   }
 
   // src/shared/storage.ts
@@ -288,7 +368,7 @@
   }
 
   // src/shared/google-dom.json
-  var google_dom_default = { schemaVersion: 1, aiOverviews: { directSelectors: [{ value: '[data-attrid="AIOverview"]' }, { value: '[data-async-type="aiOverview"]' }], localizedDirectSelectors: { en: [{ value: '[aria-label="AI Overview"]' }], es: [{ value: '[aria-label="Visión general creada por IA"]' }] }, headingTexts: { en: [{ value: "ai overview" }], es: [{ value: "visión general creada por ia" }] }, tier2: [{ value: "#eKIzJc" }, { value: "div.YzCcne[data-mcpr]" }, { value: 'div[data-mcp="18"]' }] }, aiModeUi: { exactTexts: { en: [{ value: "ai mode" }, { value: "dive deeper in ai mode" }, { value: "ask ai mode" }], es: [{ value: "modo ia" }] }, tier2: [{ value: "div.olrp5b" }, { value: "button.plR5qb" }, { value: 'button[jsname="B6rgad"]' }] }, auxiliaryAi: { directSelectors: [{ value: 'a[href*="labs.google.com"]' }, { value: "[data-base-lens-url]" }, { value: '[data-xid="aim-mars-input-plate"]' }], localizedDirectSelectors: { en: [{ value: '[aria-label*="Search Labs" i]' }, { value: '[aria-label*="Search by image" i]' }, { value: '[aria-label*="Ask a follow up" i]' }, { value: '[placeholder*="Ask a follow up" i]' }, { value: '[aria-label*="Ask anything" i]:not([name="q"])' }, { value: '[placeholder*="Ask anything" i]:not([name="q"])' }], es: [{ value: '[aria-label*="Búsqueda por imagen" i]' }, { value: '[aria-label*="Haz una pregunta" i]:not([name="q"])' }, { value: '[placeholder*="Haz una pregunta" i]:not([name="q"])' }] }, aiAttributionMarkers: { en: [{ value: "ai overview" }, { value: "generative ai" }, { value: "ai-generated" }], es: [{ value: "visión general creada por ia" }] }, tier2: [{ value: 'div[jsname="R5mgy"]' }] } };
+  var google_dom_default = { schemaVersion: 1, aiOverviews: { directSelectors: [{ value: '[data-attrid="AIOverview"]' }, { value: '[data-async-type="aiOverview"]' }], localizedDirectSelectors: { en: [{ value: '[aria-label="AI Overview"]' }], es: [{ value: '[aria-label="Visión general creada por IA"]' }] }, headingTexts: { en: [{ value: "ai overview" }], es: [{ value: "visión general creada por ia" }] }, tier2: [{ value: "#eKIzJc" }, { value: "div.YzCcne[data-mcpr]" }, { value: 'div[data-mcp="18"]' }] }, aiModeUi: { localizedDirectSelectors: { en: [{ value: 'div[role="button"][aria-label="Add files, tools, and select a model" i]' }, { value: 'button[aria-label="New thread" i]' }, { value: 'button[aria-label="Open sidebar" i]' }], es: [{ value: 'div[role="button"][aria-label="Agregar archivos o herramientas, y seleccionar un modelo" i]' }, { value: 'button[aria-label="Nueva conversación" i]' }, { value: 'button[aria-label="Abrir barra lateral" i]' }] }, exactTexts: { en: [{ value: "ai mode" }, { value: "dive deeper in ai mode" }, { value: "ask ai mode" }], es: [{ value: "modo ia" }] }, tier2: [{ value: "div.olrp5b" }, { value: "button.plR5qb" }, { value: 'button[jsname="B6rgad"]' }, { value: 'div[role="button"][jsname="pLYtdd"]' }, { value: 'div[role="button"][jsname="KrqAEf"]' }, { value: 'div[role="button"][jsname="aG66rb"]' }, { value: 'div[role="button"][jsname="jBLsOd"]' }] }, auxiliaryAi: { directSelectors: [{ value: 'a[href*="labs.google.com"]' }, { value: "[data-base-lens-url]" }, { value: '[data-xid="aim-mars-input-plate"]' }], localizedDirectSelectors: { en: [{ value: '[aria-label*="Search Labs" i]' }, { value: '[aria-label*="Search by image" i]' }, { value: '[aria-label*="Ask a follow up" i]' }, { value: '[placeholder*="Ask a follow up" i]' }, { value: '[aria-label*="Ask anything" i]:not([name="q"])' }, { value: '[placeholder*="Ask anything" i]:not([name="q"])' }], es: [{ value: '[aria-label*="Búsqueda por imagen" i]' }, { value: '[aria-label*="Haz una pregunta" i]:not([name="q"])' }, { value: '[placeholder*="Haz una pregunta" i]:not([name="q"])' }] }, aiAttributionMarkers: { en: [{ value: "ai overview" }, { value: "generative ai" }, { value: "ai-generated" }], es: [{ value: "visión general creada por ia" }] }, tier2: [{ value: 'div[jsname="R5mgy"]' }] } };
 
   // src/shared/selectors.ts
   function values(entries) {
@@ -387,6 +467,7 @@
           'a[href^="https://google.com/ai?"]',
           'a[href^="https://google.com/ai/"]'
         ],
+        localizedDirectSelectors: localized(google_dom_default.aiModeUi.localizedDirectSelectors),
         textCandidateSelectors: [
           '[role="tab"]',
           '[role="listitem"] a',
@@ -413,6 +494,12 @@
         aiAttributionMarkers: localized(google_dom_default.auxiliaryAi.aiAttributionMarkers)
       }
     },
+    // FRAGILE(google-dom, last verified 2026-12-18): result-type tabs are links in [role="listitem"]
+    // inside a [role="navigation"]. #top_nav is the older container, kept as a fallback.
+    searchTabs: {
+      linkSelector: '[role="navigation"] [role="listitem"] a[href], #top_nav [role="listitem"] a[href]',
+      itemAncestor: '[role="listitem"]'
+    },
     tier2: {
       aiOverviews: values(google_dom_default.aiOverviews.tier2),
       aiModeUi: values(google_dom_default.aiModeUi.tier2),
@@ -437,6 +524,10 @@
       ...SELECTORS.tier1.aiOverviews.directSelectors,
       ...SELECTORS.tier1.aiOverviews.localizedDirectSelectors.en
     ];
+    const aiModeDirectSelectors = [
+      ...SELECTORS.tier1.aiModeUi.directSelectors,
+      ...SELECTORS.tier1.aiModeUi.localizedDirectSelectors.en
+    ];
     const auxDirectSelectors = [
       ...SELECTORS.tier1.auxiliaryAi.directSelectors,
       ...SELECTORS.tier1.auxiliaryAi.localizedDirectSelectors.en
@@ -452,6 +543,7 @@
         aiAttributionMarkers.add(text);
       }
       overviewDirectSelectors.push(...SELECTORS.tier1.aiOverviews.localizedDirectSelectors.es);
+      aiModeDirectSelectors.push(...SELECTORS.tier1.aiModeUi.localizedDirectSelectors.es);
       auxDirectSelectors.push(...SELECTORS.tier1.auxiliaryAi.localizedDirectSelectors.es);
     }
     return {
@@ -459,6 +551,7 @@
       aiModeExactTexts,
       aiAttributionMarkers,
       overviewDirectCombined: overviewDirectSelectors.join(", "),
+      aiModeDirectCombined: aiModeDirectSelectors.join(", "),
       auxDirectCombined: auxDirectSelectors.join(", ")
     };
   }
@@ -468,7 +561,6 @@
   };
   var OVERVIEW_HEADING_COMBINED = SELECTORS.tier1.aiOverviews.headingSelectors.join(", ");
   var OVERVIEW_TIER2_COMBINED = SELECTORS.tier2.aiOverviews.join(", ");
-  var AI_MODE_DIRECT_COMBINED = SELECTORS.tier1.aiModeUi.directSelectors.join(", ");
   var AI_MODE_TEXT_COMBINED = SELECTORS.tier1.aiModeUi.textCandidateSelectors.join(", ");
   var AI_MODE_TIER2_COMBINED = SELECTORS.tier2.aiModeUi.join(", ");
   var AUX_PAA_COMBINED = SELECTORS.tier1.auxiliaryAi.paaCardSelectors.join(", ");
@@ -579,7 +671,7 @@
       }
     }
     try {
-      const threshold = category === "overview" || category === "aimode" ? SELECTORS.safetyGuard.overviewOrganicResultThreshold : SELECTORS.safetyGuard.organicResultThreshold;
+      const threshold = category === "overview" || category === "aimode" || category === "tabs" ? SELECTORS.safetyGuard.overviewOrganicResultThreshold : SELECTORS.safetyGuard.organicResultThreshold;
       if (threshold <= 1) {
         if (el.querySelector(SELECTORS.safetyGuard.organicResultSelector) !== null) {
           return true;
@@ -612,11 +704,13 @@
       syncRootPolicyAttr(root, "data-rmsg-hide-overviews", false);
       syncRootPolicyAttr(root, "data-rmsg-hide-aimode", false);
       syncRootPolicyAttr(root, "data-rmsg-hide-aux", false);
+      syncRootPolicyAttr(root, "data-rmsg-hide-tabs", false);
       return;
     }
     syncRootPolicyAttr(root, "data-rmsg-hide-overviews", policy.hideAiOverviews);
     syncRootPolicyAttr(root, "data-rmsg-hide-aimode", policy.hideAiModeUi);
     syncRootPolicyAttr(root, "data-rmsg-hide-aux", policy.hideAuxiliaryAiFeatures);
+    syncRootPolicyAttr(root, "data-rmsg-hide-tabs", getHiddenTabs(policy).length > 0);
   }
   var savedInlineDisplay = /* @__PURE__ */ new WeakMap();
   var ownedHiddenCategories = /* @__PURE__ */ new Map();
@@ -655,9 +749,9 @@
     el.removeAttribute("data-rmsg-prev-display");
     el.removeAttribute("data-rmsg-prev-display-priority");
   }
-  var ALL_HIDDEN_CATEGORIES_SELECTOR = '[data-rmsg-hidden="overview"], [data-rmsg-hidden="aimode"], [data-rmsg-hidden="aux"]';
+  var ALL_HIDDEN_CATEGORIES_SELECTOR = '[data-rmsg-hidden="overview"], [data-rmsg-hidden="aimode"], [data-rmsg-hidden="aux"], [data-rmsg-hidden="tabs"]';
   var ALL_ACTIVE_HIDDEN_FILTER = {
-    categories: /* @__PURE__ */ new Set(["overview", "aimode", "aux"]),
+    categories: /* @__PURE__ */ new Set(["overview", "aimode", "aux", "tabs"]),
     selector: ALL_HIDDEN_CATEGORIES_SELECTOR
   };
   function getActiveHiddenFilter(policy) {
@@ -680,6 +774,10 @@
     if (policy.hideAuxiliaryAiFeatures) {
       categories.add("aux");
       parts.push('[data-rmsg-hidden="aux"]');
+    }
+    if (getHiddenTabs(policy).length > 0) {
+      categories.add("tabs");
+      parts.push('[data-rmsg-hidden="tabs"]');
     }
     return { categories, selector: parts.join(", ") };
   }
@@ -904,8 +1002,8 @@
   function collectAiModeUiCandidates(doc, errors, guardCache, lang = "en", extraSelectors, activeHidden = ALL_ACTIVE_HIDDEN_FILTER) {
     const candidates = [];
     const localeSet = LOCALE_SETS[lang];
-    if (AI_MODE_DIRECT_COMBINED) {
-      for (const el of safeQueryAll(doc, AI_MODE_DIRECT_COMBINED, errors)) {
+    if (localeSet.aiModeDirectCombined) {
+      for (const el of safeQueryAll(doc, localeSet.aiModeDirectCombined, errors)) {
         if (!isAlreadyHidden(el, activeHidden)) {
           candidates.push(promoteAiModeTarget(el, doc, guardCache));
         }
@@ -1004,6 +1102,29 @@
     }
     return candidates;
   }
+  function isStillHiddenTab(el, tabs, base) {
+    const links = el.matches("a[href]") ? [el] : Array.from(el.querySelectorAll("a[href]"));
+    return links.length === 1 && matchTabUrl(links[0].getAttribute("href") ?? "", tabs, base) !== null;
+  }
+  function collectTabCandidates(doc, errors, tabs, guardCache, activeHidden = ALL_ACTIVE_HIDDEN_FILTER) {
+    const candidates = [];
+    if (tabs.length === 0) {
+      return candidates;
+    }
+    for (const link of safeQueryAll(doc, SELECTORS.searchTabs.linkSelector, errors)) {
+      if (isAlreadyHidden(link, activeHidden) || !matchTabUrl(link.getAttribute("href") ?? "", tabs, doc.baseURI)) {
+        continue;
+      }
+      let target = link;
+      let slot = link.closest(SELECTORS.searchTabs.itemAncestor);
+      while (slot && slot.querySelectorAll("a[href]").length === 1 && !isUnsafeToHide(slot, doc, "tabs", guardCache)) {
+        target = slot;
+        slot = slot.parentElement?.closest(SELECTORS.searchTabs.itemAncestor) ?? null;
+      }
+      candidates.push(target);
+    }
+    return candidates;
+  }
   function isElementVisible(el, activeHidden = ALL_ACTIVE_HIDDEN_FILTER) {
     if (!el.isConnected || isAlreadyHidden(el, activeHidden)) {
       return false;
@@ -1083,6 +1204,24 @@
     }
     if (policy.hideAuxiliaryAiFeatures) {
       restoreUnsafeHiddenElements("aux", doc, errors, reportedUnsafe, guardCache);
+    }
+    const hiddenTabs = getHiddenTabs(policy);
+    if (hiddenTabs.length > 0) {
+      restoreUnsafeHiddenElements("tabs", doc, errors, reportedUnsafe, guardCache);
+      for (const hidden of doc.querySelectorAll('[data-rmsg-hidden="tabs"]')) {
+        if (!isStillHiddenTab(hidden, hiddenTabs, doc.baseURI)) {
+          restoreElementVisibility(hidden);
+        }
+      }
+      processCategoryCandidates(
+        collectTabCandidates(doc, errors, hiddenTabs, guardCache, activeHidden),
+        "tabs",
+        doc,
+        errors,
+        reportedUnsafe,
+        guardCache,
+        activeHidden
+      );
     }
     if (policy.hideAiOverviews) {
       const overviewCandidates = collectAiOverviewCandidates(
@@ -1357,11 +1496,11 @@
   }
   var AI_MODE_REDIRECT_COOLDOWN_MS = 1e3;
   var lastAiModeRedirectAt = -Infinity;
-  function checkAiModeUrl() {
+  function checkBlockedUrl() {
     if (!currentPolicy) {
       return false;
     }
-    const clean = cleanAiModeUrl(window.location.href, currentPolicy);
+    const clean = cleanAiModeUrl(window.location.href, currentPolicy) ?? cleanHiddenTabUrl(window.location.href, currentPolicy);
     if (clean === null) {
       lastAiModeRedirectAt = -Infinity;
       return false;
@@ -1382,7 +1521,7 @@
     cancelScheduledSweep();
     lastSweepAt = Date.now();
     applyPolicyAttributes(document, currentPolicy);
-    if (checkAiModeUrl()) {
+    if (checkBlockedUrl()) {
       return;
     }
     const pageKey = computeOpaquePageKey();
@@ -1463,7 +1602,7 @@
       rootObserver.observe(document.documentElement, {
         childList: true,
         attributes: true,
-        attributeFilter: ["data-rmsg-hide-overviews", "data-rmsg-hide-aimode", "data-rmsg-hide-aux", "lang"]
+        attributeFilter: ["data-rmsg-hide-overviews", "data-rmsg-hide-aimode", "data-rmsg-hide-aux", "data-rmsg-hide-tabs", "lang"]
       });
     }
     if (document.body && document.body !== observedBody) {
@@ -1521,6 +1660,9 @@
     if (!policy.hideAuxiliaryAiFeatures || auxExtraChanged) {
       unhideCategoryElements(document, "aux");
     }
+    if (TAB_TOGGLE_KEYS.some((key) => previousPolicy?.[key] !== policy[key])) {
+      unhideCategoryElements(document, "tabs");
+    }
     attachMutationObserver();
     if ((overviewExtraChanged || aimodeExtraChanged || auxExtraChanged) && document.body) {
       runSweepNow();
@@ -1553,7 +1695,7 @@
       return null;
     }
     applyEffectivePolicy(policy);
-    checkAiModeUrl();
+    checkBlockedUrl();
     return policy;
   }
   async function bootstrapContentGuard() {
@@ -1593,10 +1735,10 @@
     handleRedirectHashTelemetry();
   });
   window.addEventListener("popstate", () => {
-    checkAiModeUrl();
+    checkBlockedUrl();
   });
   window.addEventListener("pageshow", () => {
-    checkAiModeUrl();
+    checkBlockedUrl();
   });
   window.addEventListener("pagehide", () => {
     flushPendingMetrics(false);
@@ -1611,7 +1753,7 @@
   var navigationApi = window.navigation;
   if (navigationApi && typeof navigationApi.addEventListener === "function") {
     navigationApi.addEventListener("navigatesuccess", () => {
-      checkAiModeUrl();
+      checkBlockedUrl();
     });
   }
   void ensureMetricsResetEpoch();

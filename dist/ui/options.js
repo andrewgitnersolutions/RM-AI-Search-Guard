@@ -23,6 +23,20 @@ var FEATURE_TOGGLE_KEYS = [
   "forceWebOnlySearch",
   "hideAuxiliaryAiFeatures"
 ];
+var TAB_TOGGLE_KEYS = [
+  "hideForumsTab",
+  "hideShortVideosTab",
+  "hideShoppingTab",
+  "hideVideosTab"
+];
+var TAB_TOGGLE_DEFAULTS = {
+  hideForumsTab: false,
+  hideShortVideosTab: false,
+  hideShoppingTab: false,
+  hideVideosTab: false
+};
+var ALL_TOGGLE_KEYS = [...FEATURE_TOGGLE_KEYS, ...TAB_TOGGLE_KEYS];
+var TOGGLE_DEFAULTS = { ...STRICT_LOCKDOWN_TOGGLES, ...TAB_TOGGLE_DEFAULTS };
 var GRADE_BAND_PRESETS = {
   "K-2": {
     label: "Grades K–2",
@@ -142,7 +156,7 @@ var ERROR_CATALOG = {
     code: "ERR_POLICY_INVALID",
     severity: "error",
     title: "Invalid Managed Policy Configuration",
-    remediationTemplate: "One or more fields in your Google Admin Console 'Policy for extensions' JSON are invalid (fields: {detail}). Invalid boolean toggles fell back to locked-down ON. Regenerate valid JSON in the Admin Policy Generator tab and re-save under Devices > Chrome > Apps & extensions."
+    remediationTemplate: "One or more fields in your Google Admin Console 'Policy for extensions' JSON are invalid (fields: {detail}). Invalid AI protection switches fell back to ON, and invalid search-tab switches to OFF. Regenerate valid JSON in the Admin Policy Generator tab (on a copy you install yourself) and re-save under Devices > Chrome > Apps & extensions."
   },
   ERR_DNR_SYNC_FAILED: {
     code: "ERR_DNR_SYNC_FAILED",
@@ -172,7 +186,7 @@ var ERROR_CATALOG = {
     code: "WARN_NO_MANAGED_POLICY",
     severity: "warning",
     title: "No Google Admin Console Policy Detected",
-    remediationTemplate: "No Google Admin Console policy detected. Strict Maximum Lockdown defaults are active (or local test toggles on unmanaged devices). To configure by grade level, paste JSON from the Admin Policy Generator into Devices > Chrome > Apps & extensions > Policy for extensions."
+    remediationTemplate: "No Google Admin Console policy detected. Strict Maximum Lockdown defaults are active (or local test toggles on unmanaged devices). To configure by grade level, paste JSON from the Admin Policy Generator (on a copy you install yourself) into Devices > Chrome > Apps & extensions > Policy for extensions."
   },
   WARN_OMNIBOX_POLICY_MISSING: {
     code: "WARN_OMNIBOX_POLICY_MISSING",
@@ -273,7 +287,7 @@ function parsePolicy(managedRaw, localRaw, now = /* @__PURE__ */ new Date(), ins
       code: "WARN_NO_MANAGED_POLICY",
       detail: "chrome.storage.managed returned no policy keys"
     });
-    const toggles2 = { ...STRICT_LOCKDOWN_TOGGLES };
+    const toggles2 = { ...TOGGLE_DEFAULTS };
     if (!isUnlockableInstall(installType)) {
       const policy3 = {
         ...toggles2,
@@ -289,7 +303,7 @@ function parsePolicy(managedRaw, localRaw, now = /* @__PURE__ */ new Date(), ins
     let gradeBand2 = "Unassigned";
     let appliedLocalOverride = false;
     if (localRaw !== null && localRaw !== void 0 && typeof localRaw === "object") {
-      for (const key of FEATURE_TOGGLE_KEYS) {
+      for (const key of ALL_TOGGLE_KEYS) {
         if (typeof localRaw[key] === "boolean") {
           toggles2[key] = localRaw[key];
           appliedLocalOverride = true;
@@ -313,15 +327,15 @@ function parsePolicy(managedRaw, localRaw, now = /* @__PURE__ */ new Date(), ins
     return { policy: policy2, errors };
   }
   const invalidFields = [];
-  const toggles = { ...STRICT_LOCKDOWN_TOGGLES };
-  for (const key of FEATURE_TOGGLE_KEYS) {
+  const toggles = { ...TOGGLE_DEFAULTS };
+  for (const key of ALL_TOGGLE_KEYS) {
     if (key in managedRaw && managedRaw[key] !== void 0) {
       const rawValue = managedRaw[key];
       if (typeof rawValue === "boolean") {
         toggles[key] = rawValue;
       } else {
         invalidFields.push(key);
-        toggles[key] = STRICT_LOCKDOWN_TOGGLES[key];
+        toggles[key] = TOGGLE_DEFAULTS[key];
       }
     }
   }
@@ -369,6 +383,11 @@ function formatAdminConsolePolicyJson(config) {
     forceWebOnlySearch: { Value: Boolean(config.forceWebOnlySearch) },
     hideAuxiliaryAiFeatures: { Value: Boolean(config.hideAuxiliaryAiFeatures) }
   };
+  for (const key of TAB_TOGGLE_KEYS) {
+    if (config[key]) {
+      formatted[key] = { Value: true };
+    }
+  }
   if (config.extraHideSelectors) {
     const extraValue = {};
     for (const category of EXTRA_SELECTOR_CATEGORIES) {
@@ -498,16 +517,20 @@ var TOGGLE_LABELS = {
   hideAiModeUi: "Hide AI Mode Buttons & Tabs",
   blockAiModeNavigation: "Block & Redirect AI Mode URLs",
   forceWebOnlySearch: "Force Web-Only Search (udm=14)",
-  hideAuxiliaryAiFeatures: "Hide Auxiliary AI (Labs / Lens / Follow-Ups)"
+  hideAuxiliaryAiFeatures: "Hide Auxiliary AI (Labs / Lens / Follow-Ups)",
+  hideForumsTab: "Hide Forums Tab",
+  hideShortVideosTab: "Hide Short Videos Tab",
+  hideShoppingTab: "Hide Shopping Tab",
+  hideVideosTab: "Hide Videos Tab"
 };
 var mountInstanceCounter = 0;
 function createDefaultBandStates() {
   return {
-    "K-2": { ...GRADE_BAND_PRESETS["K-2"].toggles },
-    "3-5": { ...GRADE_BAND_PRESETS["3-5"].toggles },
-    "6-8": { ...GRADE_BAND_PRESETS["6-8"].toggles },
-    "9-12": { ...GRADE_BAND_PRESETS["9-12"].toggles },
-    Staff: { ...GRADE_BAND_PRESETS.Staff.toggles }
+    "K-2": { ...GRADE_BAND_PRESETS["K-2"].toggles, ...TAB_TOGGLE_DEFAULTS },
+    "3-5": { ...GRADE_BAND_PRESETS["3-5"].toggles, ...TAB_TOGGLE_DEFAULTS },
+    "6-8": { ...GRADE_BAND_PRESETS["6-8"].toggles, ...TAB_TOGGLE_DEFAULTS },
+    "9-12": { ...GRADE_BAND_PRESETS["9-12"].toggles, ...TAB_TOGGLE_DEFAULTS },
+    Staff: { ...GRADE_BAND_PRESETS.Staff.toggles, ...TAB_TOGGLE_DEFAULTS }
   };
 }
 function createDefaultExtraRawStates() {
@@ -637,7 +660,7 @@ function mountPolicyGenerator(container, options) {
   const udmCallout = document.createElement("div");
   udmCallout.className = "rm-callout rm-callout-amber mt-sm";
   const udmText = document.createElement("span");
-  udmText.textContent = "Note: Google's Web-only mode (udm=14) hides AI Overviews while keeping Images, Videos, Shopping, and News tabs working, but also hides Knowledge Panels, Calculator, Unit Converter, and Dictionary cards. Recommended ON for Grades K–5 and OFF for Grades 6–12.";
+  udmText.textContent = "Note: Google's Web-only mode (udm=14) hides AI Overviews while keeping the Images, Videos, Short videos, Forums, Shopping, News, and Books tabs working, but also hides Knowledge Panels, Calculator, Unit Converter, and Dictionary cards. Recommended ON for Grades K–5 and OFF for Grades 6–12.";
   udmCallout.append(udmText);
   introCard.append(introTitle, introDesc, udmCallout);
   root.append(introCard);
@@ -710,7 +733,13 @@ function mountPolicyGenerator(container, options) {
     togglesContainer.className = "band-toggles";
     const toggleInputs = {};
     const toggleItems = {};
-    for (const key of FEATURE_TOGGLE_KEYS) {
+    for (const key of ALL_TOGGLE_KEYS) {
+      if (key === TAB_TOGGLE_KEYS[0]) {
+        const tabsHint = document.createElement("p");
+        tabsHint.className = "field-hint";
+        tabsHint.textContent = "Optional: hide search tabs. Off by default, and only added to the JSON when on.";
+        togglesContainer.append(tabsHint);
+      }
       const item = document.createElement("div");
       item.className = "band-toggle-item";
       const inputId = `${idPrefix}-${band}-${key}`;
@@ -911,7 +940,7 @@ function mountPolicyGenerator(container, options) {
   function renderBandCard(band) {
     const refs = cardRefs[band];
     const toggles = bandStates[band];
-    for (const key of FEATURE_TOGGLE_KEYS) {
+    for (const key of ALL_TOGGLE_KEYS) {
       refs.toggleInputs[key].checked = toggles[key];
       if (key !== "masterEnabled") {
         refs.toggleItems[key].classList.toggle("band-toggle-item-paused", !toggles.masterEnabled);
@@ -1014,6 +1043,10 @@ function buildZeroPiiDiagnosticBundle(snapshot) {
       blockAiModeNavigation: policy.blockAiModeNavigation,
       forceWebOnlySearch: policy.forceWebOnlySearch,
       hideAuxiliaryAiFeatures: policy.hideAuxiliaryAiFeatures,
+      hideForumsTab: policy.hideForumsTab,
+      hideShortVideosTab: policy.hideShortVideosTab,
+      hideShoppingTab: policy.hideShoppingTab,
+      hideVideosTab: policy.hideVideosTab,
       extraHideSelectors: {
         overview: [...policy.extraHideSelectors?.overview ?? []],
         aimode: [...policy.extraHideSelectors?.aimode ?? []],
@@ -1097,7 +1130,7 @@ async function fetchDiagnosticSnapshot() {
     }
   }
   const parsed = parsePolicy(managedRaw, localRaw);
-  const version = typeof chrome !== "undefined" && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : "1.0.1";
+  const version = typeof chrome !== "undefined" && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : "1.0.2";
   return {
     policy: parsed.policy,
     telemetry,
@@ -1108,11 +1141,13 @@ async function fetchDiagnosticSnapshot() {
 }
 function setupAccessibleTabs(onTabActivated) {
   const tablist = document.querySelector('[role="tablist"]');
-  if (!tablist) return;
+  if (!tablist) return () => {
+  };
   const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
   const panels = tabs.map((tab) => document.querySelector(`[role="tabpanel"][aria-labelledby="${tab.id}"]`)).filter((panel) => panel !== null);
   if (tabs.length === 0 || tabs.length !== panels.length) {
-    return;
+    return () => {
+    };
   }
   function activateTab(index, moveFocus) {
     const safeIndex = (index % tabs.length + tabs.length) % tabs.length;
@@ -1125,7 +1160,7 @@ function setupAccessibleTabs(onTabActivated) {
       if (isSelected) {
         panel.removeAttribute("hidden");
       } else {
-        panel.setAttribute("hidden", "until-found");
+        panel.setAttribute("hidden", tab.hidden ? "" : "until-found");
       }
     }
     const activeTab = tabs[safeIndex];
@@ -1137,6 +1172,15 @@ function setupAccessibleTabs(onTabActivated) {
     }
     onTabActivated?.(panels[safeIndex].id);
   }
+  function findAvailable(from, step) {
+    for (let n = 0; n < tabs.length; n += 1) {
+      const index = (from + step * n + tabs.length * 2) % tabs.length;
+      if (!tabs[index].hidden) {
+        return index;
+      }
+    }
+    return 0;
+  }
   for (let i = 0; i < tabs.length; i += 1) {
     const tab = tabs[i];
     const panel = panels[i];
@@ -1146,22 +1190,35 @@ function setupAccessibleTabs(onTabActivated) {
     tab.addEventListener("keydown", (event) => {
       if (event.key === "ArrowRight") {
         event.preventDefault();
-        activateTab(i + 1, true);
+        activateTab(findAvailable(i + 1, 1), true);
       } else if (event.key === "ArrowLeft") {
         event.preventDefault();
-        activateTab(i - 1, true);
+        activateTab(findAvailable(i - 1, -1), true);
       } else if (event.key === "Home") {
         event.preventDefault();
-        activateTab(0, true);
+        activateTab(findAvailable(0, 1), true);
       } else if (event.key === "End") {
         event.preventDefault();
-        activateTab(tabs.length - 1, true);
+        activateTab(findAvailable(tabs.length - 1, -1), true);
       }
     });
     panel.addEventListener("beforematch", () => {
       activateTab(i, false);
     });
   }
+  return (tabId, available) => {
+    const index = tabs.findIndex((tab) => tab.id === tabId);
+    if (index === -1 || tabs[index].hidden === !available) {
+      return;
+    }
+    tabs[index].hidden = !available;
+    if (tabs[index].getAttribute("aria-selected") === "true") {
+      const hadFocus = document.activeElement === tabs[index] || panels[index].contains(document.activeElement);
+      activateTab(findAvailable(0, 1), hadFocus);
+    } else {
+      panels[index].setAttribute("hidden", available ? "until-found" : "");
+    }
+  };
 }
 async function bootOptionsPage() {
   if (typeof document === "undefined") {
@@ -1174,7 +1231,7 @@ async function bootOptionsPage() {
   const diagnosticsPanel = document.getElementById("panel-diagnostics");
   let diagnosticsStale = false;
   let refreshSnapshotRef = null;
-  setupAccessibleTabs((panelId) => {
+  const setTabAvailable = setupAccessibleTabs((panelId) => {
     if (panelId === "panel-diagnostics" && diagnosticsStale) {
       diagnosticsStale = false;
       if (refreshSnapshotRef) {
@@ -1189,10 +1246,24 @@ async function bootOptionsPage() {
     globalAnnouncer.textContent = message;
   };
   const generatorRoot = document.getElementById("options-policy-generator-root");
-  if (generatorRoot) {
-    mountPolicyGenerator(generatorRoot, {
-      onStatus: (msg) => announce(msg)
-    });
+  let generatorMounted = false;
+  let detachedGenerator = [];
+  function syncGeneratorAvailability(locked) {
+    setTabAvailable("tab-generator", !locked);
+    if (!generatorRoot || generatorMounted === !locked) {
+      return;
+    }
+    generatorMounted = !locked;
+    if (locked) {
+      detachedGenerator = Array.from(generatorRoot.childNodes);
+      generatorRoot.replaceChildren();
+    } else if (detachedGenerator.length > 0) {
+      generatorRoot.replaceChildren(...detachedGenerator);
+    } else {
+      mountPolicyGenerator(generatorRoot, {
+        onStatus: (msg) => announce(msg)
+      });
+    }
   }
   const versionBadge = document.getElementById("ext-version-badge");
   const policyBanner = document.getElementById("policy-source-banner");
@@ -1206,7 +1277,7 @@ async function bootOptionsPage() {
   const statusSaveFeedback = document.getElementById("status-save-feedback");
   const lockBadges = Array.from(document.querySelectorAll("[data-lock-badge]"));
   const toggleInputs = {};
-  for (const key of FEATURE_TOGGLE_KEYS) {
+  for (const key of ALL_TOGGLE_KEYS) {
     toggleInputs[key] = document.getElementById(`toggle-${key}`);
   }
   const metricEls = {
@@ -1300,6 +1371,7 @@ async function bootOptionsPage() {
   function renderSnapshot(snapshot) {
     currentSnapshot = snapshot;
     const { policy, telemetry } = snapshot;
+    syncGeneratorAvailability(policy.isManaged);
     if (versionBadge) {
       versionBadge.textContent = `v${snapshot.extensionVersion}`;
     }
@@ -1313,13 +1385,13 @@ async function bootOptionsPage() {
       if (policy.source === "admin-no-policy") {
         policyBanner.classList.add("policy-banner-managed");
         policyTitle.textContent = "Managed by Your School (No Grade-Band Policy Yet)";
-        policyDetail.textContent = "Force-installed by your school, no grade-band policy yet. Maximum protection is active. IT: paste the grade-band JSON from the Admin Policy Generator into Google Admin Console to configure this OU.";
+        policyDetail.textContent = "Force-installed by your school, no grade-band policy yet. Maximum protection is active. IT: to configure this OU, open the Admin Policy Generator on a copy you install yourself, then paste its JSON into Google Admin Console.";
         policyModeBadge.classList.add("rm-pill-navy");
         policyModeBadge.textContent = "Locked";
       } else if (policy.isManaged && policy.source === "managed-degraded") {
         policyBanner.classList.add("policy-banner-degraded");
         policyTitle.textContent = "Managed by Google Admin Console (Degraded — Fail-Closed)";
-        policyDetail.textContent = `Invalid managed policy fields (${policy.invalidFields.join(", ")}) fell back to Strict Maximum Lockdown ON. See IT Diagnostics for exact fixes.`;
+        policyDetail.textContent = `Invalid managed policy fields (${policy.invalidFields.join(", ")}) are using their defaults: AI protections ON, optional search-tab switches OFF. See IT Diagnostics for exact fixes.`;
         policyModeBadge.classList.add("rm-pill-red");
         policyModeBadge.textContent = "Locked (Degraded)";
       } else if (policy.isManaged) {
@@ -1362,7 +1434,7 @@ async function bootOptionsPage() {
     if (resetLockedNote) {
       resetLockedNote.hidden = !policy.isManaged;
     }
-    for (const key of FEATURE_TOGGLE_KEYS) {
+    for (const key of ALL_TOGGLE_KEYS) {
       const input = toggleInputs[key];
       if (!input) continue;
       input.checked = policy[key];
@@ -1437,7 +1509,7 @@ async function bootOptionsPage() {
       }
     });
   }
-  for (const key of FEATURE_TOGGLE_KEYS) {
+  for (const key of ALL_TOGGLE_KEYS) {
     const input = toggleInputs[key];
     if (!input) continue;
     input.addEventListener("change", () => {

@@ -8,7 +8,7 @@
  */
 
 import { ALL_ERROR_CODES } from "../shared/errors";
-import type { EffectivePolicy, ErrorCode, ExtraHideSelectors, GradeBand, RawRecord, Toggles } from "../shared/types";
+import type { EffectivePolicy, ErrorCode, ExtraHideSelectors, GradeBand, PolicyToggles, RawRecord } from "../shared/types";
 
 /** Every message the service worker understands, after validateMessage(). */
 export type RuntimeMessage =
@@ -21,7 +21,7 @@ export type RuntimeMessage =
   | { type: "SET_LOCAL_OVERRIDES"; toggles: RawRecord };
 
 /** The policy a content script receives: what it needs to hide and redirect, nothing more. */
-export type ContentPolicy = Toggles & {
+export type ContentPolicy = PolicyToggles & {
   gradeBand: GradeBand;
   isManaged: boolean;
   extraHideSelectors: ExtraHideSelectors;
@@ -154,7 +154,7 @@ export function validateMessage(message: unknown): message is RuntimeMessage {
 /**
  * Reduce the effective policy to what a content script needs.
  * @param policy - Full effective policy.
- * @returns The six toggles, gradeBand, isManaged and cloned extraHideSelectors. Source,
+ * @returns The six protections, the tab toggles, gradeBand, isManaged and cloned extraHideSelectors. Source,
  * invalidFields and evaluatedAt stay in the worker and on extension pages. Pure; never throws.
  */
 export function toContentPolicy(policy: EffectivePolicy): ContentPolicy {
@@ -165,6 +165,10 @@ export function toContentPolicy(policy: EffectivePolicy): ContentPolicy {
     blockAiModeNavigation: policy.blockAiModeNavigation,
     forceWebOnlySearch: policy.forceWebOnlySearch,
     hideAuxiliaryAiFeatures: policy.hideAuxiliaryAiFeatures,
+    hideForumsTab: policy.hideForumsTab,
+    hideShortVideosTab: policy.hideShortVideosTab,
+    hideShoppingTab: policy.hideShoppingTab,
+    hideVideosTab: policy.hideVideosTab,
     gradeBand: policy.gradeBand,
     isManaged: policy.isManaged,
     extraHideSelectors: {

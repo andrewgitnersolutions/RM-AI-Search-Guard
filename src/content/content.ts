@@ -5,19 +5,21 @@
  * Runs in: content script on google.com at document_start (bundled as an IIFE).
  * Must never: send page text, queries, URLs or identifiers; the only page-derived value is an
  * opaque hash used locally to count each page once per category.
- * Fails closed (BP-02): all three hide attributes are set synchronously before anything else
+ * Fails closed (BP-02): the three AI hide attributes are set synchronously before anything else
  * runs, so static-guard.css hides AI surfaces from the first paint; the resolved policy then
  * only removes the ones it turns off. If no policy can be resolved, they stay on.
  * In-page navigation into AI Mode (history.pushState, no main_frame request) is caught here and
- * sent through the same redirect the DNR rules use (BP-05, shared/ai-mode-url.ts).
+ * sent through the same redirect the DNR rules use (BP-05, shared/ai-mode-url.ts), as is in-page
+ * navigation into a search tab the district hid (shared/search-tabs.ts).
  * Shared with: shared/ai-mode-url.ts, shared/defaults.ts, shared/errors.ts, shared/policy.ts,
- * shared/storage.ts, content/dom-engine.ts.
+ * shared/search-tabs.ts, shared/storage.ts, content/dom-engine.ts.
  */
 
 import { cleanAiModeUrl } from "../shared/ai-mode-url";
-import { STORAGE_KEYS } from "../shared/defaults";
+import { STORAGE_KEYS, TAB_TOGGLE_KEYS } from "../shared/defaults";
 import { getTodayDateBucket } from "../shared/errors";
 import { parsePolicy } from "../shared/policy";
+import { cleanHiddenTabUrl } from "../shared/search-tabs";
 import { readLocalOverrides, readManagedPolicyRaw, readMetricsResetEpoch } from "../shared/storage";
 import { applyPolicyAttributes, parseRedirectHash, sweepDom, unhideAllElements, unhideCategoryElements } from "./dom-engine";
 import type { SeenCategoryPages } from "./dom-engine";
@@ -322,21 +324,21 @@ function disconnectObservers() {
 /** Cooldown preventing concurrent sweep/navigation callbacks from queueing duplicate redirects. */
 const AI_MODE_REDIRECT_COOLDOWN_MS = 1_000;
 
-/** Timestamp of the most recent in-page AI Mode redirect attempt; resets once URL is clean. */
+/** Timestamp of the most recent in-page redirect attempt; resets once URL is clean. */
 let lastAiModeRedirectAt = -Infinity;
 
 /**
- * If the URL changed into AI Mode without a page load, replace it with the clean URL the DNR
- * rules would have produced (BP-05). The marker in the new URL's fragment makes the next page
- * count exactly one redirect through the existing hash telemetry.
+ * If the URL changed into AI Mode or a hidden search tab without a page load, replace it with the
+ * clean URL the DNR rules would have produced (BP-05). For AI Mode, the marker in the new URL's
+ * fragment makes the next page count exactly one redirect through the existing hash telemetry.
  * @returns true if a redirect was started. Does nothing until the policy is known, when it
- * doesn't block AI Mode, or within the redirect cooldown window; recovers if navigation aborts.
+ * blocks neither, or within the redirect cooldown window; recovers if navigation aborts.
  */
-function checkAiModeUrl(): boolean {
+function checkBlockedUrl(): boolean {
   if (!currentPolicy) {
     return false;
   }
-  const clean = cleanAiModeUrl(window.location.href, currentPolicy);
+  const clean = cleanAiModeUrl(window.location.href, currentPolicy) ?? cleanHiddenTabUrl(window.location.href, currentPolicy);
   if (clean === null) {
     lastAiModeRedirectAt = -Infinity;
     return false;
@@ -364,7 +366,7 @@ function runSweepNow() {
   lastSweepAt = Date.now();
   applyPolicyAttributes(document, currentPolicy);
   // Google's in-page switch to AI Mode always mutates the DOM, so every sweep re-checks the URL.
-  if (checkAiModeUrl()) {
+  if (checkBlockedUrl()) {
     return;
   }
   const pageKey = computeOpaquePageKey();
@@ -458,7 +460,7 @@ function attachMutationObserver() {
     rootObserver.observe(document.documentElement, {
       childList: true,
       attributes: true,
-      attributeFilter: ["data-rmsg-hide-overviews", "data-rmsg-hide-aimode", "data-rmsg-hide-aux", "lang"]
+      attributeFilter: ["data-rmsg-hide-overviews", "data-rmsg-hide-aimode", "data-rmsg-hide-aux", "data-rmsg-hide-tabs", "lang"]
     });
   }
   if (document.body && document.body !== observedBody) {
@@ -547,6 +549,10 @@ function applyEffectivePolicy(policy: EffectivePolicy): void {
   if (!policy.hideAuxiliaryAiFeatures || auxExtraChanged) {
     unhideCategoryElements(document, "aux");
   }
+  // All tab toggles share one category, so any change restores every tab; the sweep re-hides the rest.
+  if (TAB_TOGGLE_KEYS.some((key) => previousPolicy?.[key] !== policy[key])) {
+    unhideCategoryElements(document, "tabs");
+  }
   attachMutationObserver();
   if ((overviewExtraChanged || aimodeExtraChanged || auxExtraChanged) && document.body) {
     runSweepNow();
@@ -602,7 +608,7 @@ async function loadAndApplyPolicy(): Promise<EffectivePolicy | null> {
   applyEffectivePolicy(policy);
   // Catches a pushState into AI Mode that happened before the policy arrived, and backs up
   // DNR if its rules failed to install (BP-05).
-  checkAiModeUrl();
+  checkBlockedUrl();
   return policy;
 }
 
@@ -656,10 +662,10 @@ window.addEventListener("hashchange", () => {
 // Back/forward into an AI Mode entry, and bfcache restores, change the URL without a fresh
 // main_frame request either.
 window.addEventListener("popstate", () => {
-  checkAiModeUrl();
+  checkBlockedUrl();
 });
 window.addEventListener("pageshow", () => {
-  checkAiModeUrl();
+  checkBlockedUrl();
 });
 
 // Flush batched per-page metrics before leaving or backgrounding the tab (BP-09).
@@ -679,7 +685,7 @@ if (typeof document.addEventListener === "function") {
 const navigationApi = (window as unknown as { navigation?: EventTarget }).navigation;
 if (navigationApi && typeof navigationApi.addEventListener === "function") {
   navigationApi.addEventListener("navigatesuccess", () => {
-    checkAiModeUrl();
+    checkBlockedUrl();
   });
 }
 

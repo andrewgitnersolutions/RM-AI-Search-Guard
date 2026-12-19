@@ -10,7 +10,7 @@
 ## What Data Is Processed Locally
 To perform its core function on `google.com`, the extension:
 1. Reads school administrator settings pushed via Chrome Enterprise managed storage (`chrome.storage.managed`).
-2. Inspects the visual layout of `google.com` pages strictly in-memory inside the student's browser to hide configured AI UI blocks and redirect AI Mode URLs locally via `declarativeNetRequest`. Page text, URLs, and search queries are **never** stored, logged, or transmitted.
+2. Inspects the visual layout of `google.com` pages strictly in-memory inside the student's browser to hide configured AI UI blocks and any Google Search tabs the school chose to hide, and redirects AI Mode and hidden-tab links locally via `declarativeNetRequest`. Page text, URLs, and search queries are **never** stored, logged, or transmitted.
 3. Maintains anonymous numeric counters locally on the device (`chrome.storage.local`), such as total AI Overviews hidden, AI Mode links redirected, and internal software error codes, along with local diagnostic messages (recording only minimal non-PII details—for example, a primary UI language subtag like `fr` for `WARN_UNSUPPORTED_UI_LANGUAGE`, or a category label like `overview`/`aimode` for `WARN_AI_SURFACE_VISIBLE`, never page text, queries, or URLs) to help school IT staff verify configuration on the device.
 
 ## No Telemetry or External Network Traffic

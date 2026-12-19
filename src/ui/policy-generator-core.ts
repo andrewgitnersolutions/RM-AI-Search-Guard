@@ -6,9 +6,9 @@
  * Shared with: shared/defaults.ts, shared/policy.ts, ui/options.ts.
  */
 
-import { EXTRA_SELECTOR_CATEGORIES, FEATURE_TOGGLE_KEYS, GRADE_BAND_PRESETS, MAX_EXTRA_SELECTORS_PER_CATEGORY, MAX_EXTRA_SELECTOR_LENGTH } from "../shared/defaults";
+import { ALL_TOGGLE_KEYS, EXTRA_SELECTOR_CATEGORIES, GRADE_BAND_PRESETS, MAX_EXTRA_SELECTORS_PER_CATEGORY, MAX_EXTRA_SELECTOR_LENGTH, TAB_TOGGLE_DEFAULTS, TAB_TOGGLE_KEYS } from "../shared/defaults";
 import { formatAdminConsolePolicyJson, trimCssWhitespace, validatePolicyDraft } from "../shared/policy";
-import type { ExtraSelectorCategory, GradeBand, ToggleKey, Toggles } from "../shared/types";
+import type { ExtraSelectorCategory, GradeBand, PolicyToggleKey, PolicyToggles } from "../shared/types";
 
 /** A grade band that has a generator card (every band but "Unassigned"). */
 export type PresetBand = Exclude<GradeBand, "Unassigned">;
@@ -19,8 +19,8 @@ interface BandCardRefs {
   reminder: HTMLElement;
   advancedDetails: HTMLDetailsElement;
   codeEl: HTMLElement;
-  toggleInputs: Record<ToggleKey, HTMLInputElement>;
-  toggleItems: Record<ToggleKey, HTMLElement>;
+  toggleInputs: Record<PolicyToggleKey, HTMLInputElement>;
+  toggleItems: Record<PolicyToggleKey, HTMLElement>;
   extraTextareas: Record<ExtraSelectorCategory, HTMLTextAreaElement>;
   extraErrors: Record<ExtraSelectorCategory, HTMLElement>;
 }
@@ -35,13 +35,17 @@ export const PRIMARY_BANDS: PresetBand[] = ["K-2", "3-5", "6-8", "9-12"];
 
 export const ALL_BANDS: PresetBand[] = ["K-2", "3-5", "6-8", "9-12", "Staff"];
 
-export const TOGGLE_LABELS: Record<ToggleKey, string> = {
+export const TOGGLE_LABELS: Record<PolicyToggleKey, string> = {
   masterEnabled: "Master Protection Switch",
   hideAiOverviews: "Hide AI Overviews",
   hideAiModeUi: "Hide AI Mode Buttons & Tabs",
   blockAiModeNavigation: "Block & Redirect AI Mode URLs",
   forceWebOnlySearch: "Force Web-Only Search (udm=14)",
-  hideAuxiliaryAiFeatures: "Hide Auxiliary AI (Labs / Lens / Follow-Ups)"
+  hideAuxiliaryAiFeatures: "Hide Auxiliary AI (Labs / Lens / Follow-Ups)",
+  hideForumsTab: "Hide Forums Tab",
+  hideShortVideosTab: "Hide Short Videos Tab",
+  hideShoppingTab: "Hide Shopping Tab",
+  hideVideosTab: "Hide Videos Tab"
 };
 
 /**
@@ -53,13 +57,13 @@ export let mountInstanceCounter = 0;
  * Copy the recommended presets into editable per-band state.
  * @returns Map of band → { toggles }. Pure; never throws.
  */
-export function createDefaultBandStates(): Record<PresetBand, Toggles> {
+export function createDefaultBandStates(): Record<PresetBand, PolicyToggles> {
   return {
-    "K-2": { ...GRADE_BAND_PRESETS["K-2"].toggles },
-    "3-5": { ...GRADE_BAND_PRESETS["3-5"].toggles },
-    "6-8": { ...GRADE_BAND_PRESETS["6-8"].toggles },
-    "9-12": { ...GRADE_BAND_PRESETS["9-12"].toggles },
-    Staff: { ...GRADE_BAND_PRESETS.Staff.toggles }
+    "K-2": { ...GRADE_BAND_PRESETS["K-2"].toggles, ...TAB_TOGGLE_DEFAULTS },
+    "3-5": { ...GRADE_BAND_PRESETS["3-5"].toggles, ...TAB_TOGGLE_DEFAULTS },
+    "6-8": { ...GRADE_BAND_PRESETS["6-8"].toggles, ...TAB_TOGGLE_DEFAULTS },
+    "9-12": { ...GRADE_BAND_PRESETS["9-12"].toggles, ...TAB_TOGGLE_DEFAULTS },
+    Staff: { ...GRADE_BAND_PRESETS.Staff.toggles, ...TAB_TOGGLE_DEFAULTS }
   };
 }
 
@@ -130,7 +134,7 @@ export function parseExtraSelectorsInput(raw: string, checkSyntax = true): { sel
  */
 export function buildBandAdminJsonString(
   gradeBand: string,
-  toggles: Toggles,
+  toggles: PolicyToggles,
   extraHideSelectors?: Partial<Record<ExtraSelectorCategory, string[]>>
 ): string {
   const payload = formatAdminConsolePolicyJson({
@@ -248,7 +252,7 @@ export function mountPolicyGenerator(container: HTMLElement, options?: { onStatu
   const udmCallout = document.createElement("div");
   udmCallout.className = "rm-callout rm-callout-amber mt-sm";
   const udmText = document.createElement("span");
-  udmText.textContent = "Note: Google's Web-only mode (udm=14) hides AI Overviews while keeping Images, Videos, Shopping, and News tabs working, but also hides Knowledge Panels, Calculator, Unit Converter, and Dictionary cards. Recommended ON for Grades K\u20135 and OFF for Grades 6\u201312.";
+  udmText.textContent = "Note: Google's Web-only mode (udm=14) hides AI Overviews while keeping the Images, Videos, Short videos, Forums, Shopping, News, and Books tabs working, but also hides Knowledge Panels, Calculator, Unit Converter, and Dictionary cards. Recommended ON for Grades K\u20135 and OFF for Grades 6\u201312.";
   udmCallout.append(udmText);
   introCard.append(introTitle, introDesc, udmCallout);
   root.append(introCard);
@@ -319,9 +323,15 @@ export function mountPolicyGenerator(container: HTMLElement, options?: { onStatu
     );
     const togglesContainer = document.createElement("div");
     togglesContainer.className = "band-toggles";
-    const toggleInputs = {} as Record<ToggleKey, HTMLInputElement>;
-    const toggleItems = {} as Record<ToggleKey, HTMLElement>;
-    for (const key of FEATURE_TOGGLE_KEYS) {
+    const toggleInputs = {} as Record<PolicyToggleKey, HTMLInputElement>;
+    const toggleItems = {} as Record<PolicyToggleKey, HTMLElement>;
+    for (const key of ALL_TOGGLE_KEYS) {
+      if (key === TAB_TOGGLE_KEYS[0]) {
+        const tabsHint = document.createElement("p");
+        tabsHint.className = "field-hint";
+        tabsHint.textContent = "Optional: hide search tabs. Off by default, and only added to the JSON when on.";
+        togglesContainer.append(tabsHint);
+      }
       const item = document.createElement("div");
       item.className = "band-toggle-item";
       const inputId = `${idPrefix}-${band}-${key}`;
@@ -545,7 +555,7 @@ export function mountPolicyGenerator(container: HTMLElement, options?: { onStatu
   function renderBandCard(band: PresetBand): void {
     const refs = cardRefs[band];
     const toggles = bandStates[band];
-    for (const key of FEATURE_TOGGLE_KEYS) {
+    for (const key of ALL_TOGGLE_KEYS) {
       refs.toggleInputs[key].checked = toggles[key];
       if (key !== "masterEnabled") {
         refs.toggleItems[key].classList.toggle("band-toggle-item-paused", !toggles.masterEnabled);

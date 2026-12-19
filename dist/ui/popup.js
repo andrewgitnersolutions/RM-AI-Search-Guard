@@ -23,6 +23,20 @@ var FEATURE_TOGGLE_KEYS = [
   "forceWebOnlySearch",
   "hideAuxiliaryAiFeatures"
 ];
+var TAB_TOGGLE_KEYS = [
+  "hideForumsTab",
+  "hideShortVideosTab",
+  "hideShoppingTab",
+  "hideVideosTab"
+];
+var TAB_TOGGLE_DEFAULTS = {
+  hideForumsTab: false,
+  hideShortVideosTab: false,
+  hideShoppingTab: false,
+  hideVideosTab: false
+};
+var ALL_TOGGLE_KEYS = [...FEATURE_TOGGLE_KEYS, ...TAB_TOGGLE_KEYS];
+var TOGGLE_DEFAULTS = { ...STRICT_LOCKDOWN_TOGGLES, ...TAB_TOGGLE_DEFAULTS };
 var EXTRA_SELECTOR_CATEGORIES = ["overview", "aimode", "aux"];
 var MAX_EXTRA_SELECTORS_PER_CATEGORY = 20;
 var MAX_EXTRA_SELECTOR_LENGTH = 300;
@@ -90,7 +104,7 @@ function parsePolicy(managedRaw, localRaw, now = /* @__PURE__ */ new Date(), ins
       code: "WARN_NO_MANAGED_POLICY",
       detail: "chrome.storage.managed returned no policy keys"
     });
-    const toggles2 = { ...STRICT_LOCKDOWN_TOGGLES };
+    const toggles2 = { ...TOGGLE_DEFAULTS };
     if (!isUnlockableInstall(installType)) {
       const policy3 = {
         ...toggles2,
@@ -106,7 +120,7 @@ function parsePolicy(managedRaw, localRaw, now = /* @__PURE__ */ new Date(), ins
     let gradeBand2 = "Unassigned";
     let appliedLocalOverride = false;
     if (localRaw !== null && localRaw !== void 0 && typeof localRaw === "object") {
-      for (const key of FEATURE_TOGGLE_KEYS) {
+      for (const key of ALL_TOGGLE_KEYS) {
         if (typeof localRaw[key] === "boolean") {
           toggles2[key] = localRaw[key];
           appliedLocalOverride = true;
@@ -130,15 +144,15 @@ function parsePolicy(managedRaw, localRaw, now = /* @__PURE__ */ new Date(), ins
     return { policy: policy2, errors };
   }
   const invalidFields = [];
-  const toggles = { ...STRICT_LOCKDOWN_TOGGLES };
-  for (const key of FEATURE_TOGGLE_KEYS) {
+  const toggles = { ...TOGGLE_DEFAULTS };
+  for (const key of ALL_TOGGLE_KEYS) {
     if (key in managedRaw && managedRaw[key] !== void 0) {
       const rawValue = managedRaw[key];
       if (typeof rawValue === "boolean") {
         toggles[key] = rawValue;
       } else {
         invalidFields.push(key);
-        toggles[key] = STRICT_LOCKDOWN_TOGGLES[key];
+        toggles[key] = TOGGLE_DEFAULTS[key];
       }
     }
   }
