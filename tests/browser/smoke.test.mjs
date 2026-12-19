@@ -909,7 +909,7 @@ equivalent("B-25", "Chrome accepts every redirect rule pattern (one refused patt
 equivalent("B-26", "homepage AI entry points (+ menu, sidebar, New thread, prompt chips) are hidden in English and Spanish by CSS alone and by the sweep; search box, voice, Lucky, Settings and the results-page More menu stay", (target) =>
   withBrowser(target, async (b) => {
     const page = await b.context.newPage();
-    const AI = ["plus", "rail-sidebar", "rail-thread", "chip-images", "chip-files", "chip-brainstorm", "home-aimode"];
+    const AI = ["plus", "rail-sidebar", "rail-thread", "chip-seasonal", "chip-images", "chip-files", "chip-brainstorm", "home-aimode"];
     const KEEP = ["q", "search-form", "voice", "chip-lucky", "rail-settings", "home-search"];
     const out = {};
     for (const fixture of ["home", "home-es"]) {

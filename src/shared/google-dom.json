@@ -57,7 +57,8 @@
       { "value": "button[jsname=\"B6rgad\"]", "fragile": "google-dom, last verified 2026-11-21: confirmed on live Google (?hl=en, ?hl=es, ?hl=es-419; 1 match on homepage and SERP search bar)" },
       { "value": "div[role=\"button\"][jsname=\"pLYtdd\"]", "fragile": "google-dom, last verified 2026-12-18: homepage Create images chip (same jsname in en, es, es-419; 0 matches on results pages)" },
       { "value": "div[role=\"button\"][jsname=\"KrqAEf\"]", "fragile": "google-dom, last verified 2026-12-18: homepage Ask about files chip (same jsname in en, es, es-419; 0 matches on results pages)" },
-      { "value": "div[role=\"button\"][jsname=\"aG66rb\"]", "fragile": "google-dom, last verified 2026-12-18: homepage Brainstorm chip (same jsname in en, es, es-419; 0 matches on results pages)" }
+      { "value": "div[role=\"button\"][jsname=\"aG66rb\"]", "fragile": "google-dom, last verified 2026-12-18: homepage Brainstorm chip (same jsname in en, es, es-419; 0 matches on results pages)" },
+      { "value": "div[role=\"button\"][jsname=\"jBLsOd\"]", "fragile": "google-dom, last verified 2026-12-18: seasonal icon-only homepage chip (Create winter images, hl=en; not shown in es-419; 0 matches on results pages)" }
     ]
   },
   "auxiliaryAi": {

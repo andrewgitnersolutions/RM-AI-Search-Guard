@@ -179,7 +179,8 @@ html[data-rmsg-hide-aimode="1"]:lang(es) button[aria-label="Nueva conversación"
 html[data-rmsg-hide-aimode="1"]:lang(es) button[aria-label="Abrir barra lateral" i],
 html[data-rmsg-hide-aimode="1"] div[role="button"][jsname="pLYtdd"],
 html[data-rmsg-hide-aimode="1"] div[role="button"][jsname="KrqAEf"],
-html[data-rmsg-hide-aimode="1"] div[role="button"][jsname="aG66rb"] {
+html[data-rmsg-hide-aimode="1"] div[role="button"][jsname="aG66rb"],
+html[data-rmsg-hide-aimode="1"] div[role="button"][jsname="jBLsOd"] {
   display: none !important;
   visibility: hidden !important;
   height: 0 !important;
