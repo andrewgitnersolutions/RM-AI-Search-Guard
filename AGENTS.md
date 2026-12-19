@@ -75,6 +75,7 @@ Note (2026-11-21): esbuild keeps `//` comments inside object literals (such as `
 - `local-cws/` is gitignored and local-only (Chrome Web Store listing docs, screenshots, release zips). Never force-add or push it.
 - `local-cws/release/*.zip` may be stale; never treat it as the current build.
 - Public contact email for support, bug reports, and contributor access requests is `info@raisemarkai.com` (2026-11-21). Public GitHub issues/comments are restricted to collaborators, and `LICENSE` stays verbatim MIT while `README.md` holds the RaiseMark trademark reservation.
+- Trust signals (2026-12-18): pull requests are limited to collaborators; security reports go through GitHub private vulnerability reporting or `info@raisemarkai.com`; remove the README 'Known limitations' items as M-01–M-05 and O-02 pass; add a `CHANGELOG.md` entry with each version bump.
 
 ## Keeping this file useful (ask the owner)
 
