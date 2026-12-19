@@ -44,8 +44,8 @@ Repeat for each student Organizational Unit (e.g., `Students > K-2`, `Students >
 ## Step 2: Force-Install RaiseMark
 
 1. In Google Admin Console, navigate to **Devices → Chrome → Apps & extensions → Users & browsers**.
-2. Select your root **Students** OU (or individual grade-band OUs).
-3. Click the **+** button → **Add from Chrome Web Store** → search for **RaiseMark: AI Search Controls for K-12** (or **Add by Chrome app or extension ID** once published).
+2. Select a small **test OU** first. Force-installing hasn't been confirmed on a real managed device yet (see Known Limitations in the [README](../README.md)), so check the results there before you add the root **Students** OU or the grade-band OUs.
+3. Click the **+** button → **Add from Chrome Web Store** → search for **RaiseMark: AI Search Controls for K-12**, or add it by extension ID. Either way, check that the ID is `dajhiagnoeihacmlcdlclkmglffdgefc`, the [official listing](https://chromewebstore.google.com/detail/raisemark-ai-search-contr/dajhiagnoeihacmlcdlclkmglffdgefc).
 4. Change the Installation Policy to **Force install** (prevents students from disabling or removing the extension).
 5. Click **Save**.
 

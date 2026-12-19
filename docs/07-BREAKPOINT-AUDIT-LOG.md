@@ -940,3 +940,15 @@ Found by reading live Google (signed in, no extension loaded; EN, `es-US`, `es-4
 **NOT RUN:** the blank-row fix on live Google; tab toggles with Web-only off on live Google; L-05–L-07; M-01–M-05 (no managed device); O-02 (Chrome 134).
 
 - **`T-03` (new homepage AI buttons, same release):** `hideAiModeUi` now also hides the search-box "+" menu (files, tools, model picker), the left-rail Open sidebar (AI Mode history) and New thread buttons, and the Create images, Ask about files and Brainstorm chips, plus the seasonal icon chip ("Create winter images", found in the live check below). Labels were collected verbatim from live Google in `en`, `es-US` and `es-419`. They sit under `hideAiModeUi`, not the auxiliary toggle, because they all lead into AI Mode. The "+" button must be matched by label: its `jsname` (`oYxtQd`) is shared with the More, Any time and All results menus on results pages. Test **B-26** covers both languages, both hiding layers and the controls that must stay.
+
+---
+
+## 10. Repository trust signals (2026-12-18, owner-approved)
+
+Docs, repository settings and the release workflow only. `src/` and `dist/` are unchanged, so nothing ships to the store.
+
+- **Added:** `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md` and a pull request template. `README.md` now has the store link, extension ID, screenshots, known limitations and steps to verify a release. `docs/04` Step 2 gives the extension ID and says to start with a test OU.
+- **`release.yml`:** a separate `attest` job signs each release zip's build provenance, starting with the first release after v1.0.2.
+- **Repository settings:** About details filled in; only collaborators can open issues and pull requests (the README said so, but GitHub allowed anyone); private vulnerability reporting, Dependabot alerts and CodeQL turned on; unused wiki and Projects tabs turned off.
+
+**NOT RUN:** the `attest` job (needs a real release); whether `store-sync.yml` can still open its rejection issue now that issues are limited to collaborators; M-01–M-05 (no managed device); O-02 (Chrome 134).

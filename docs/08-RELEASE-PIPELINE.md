@@ -44,6 +44,8 @@ On a push to `main` that touches `src/manifest.json`, the release workflow compa
 4. in the `production` environment, verifies the checksum, gets a 15-minute Chrome Web Store token through Workload Identity Federation, and calls the **Chrome Web Store API v2** (`fetchStatus` → `upload` → `publish`, `DEFAULT_PUBLISH`);
 5. comments the result on each PR the release ships.
 
+A separate `attest` job signs the zip's build provenance (`actions/attest`), so anyone can run `gh attestation verify` on it. Only that job has the signing permissions, and it runs no npm code. It skips rehearsals. If it fails, publishing still goes ahead; re-run the failed job from the Actions page. v1.0.2 has no attestation.
+
 It never publishes a version at or below the live one, and never cancels a review. If an older version is still in review, the new one waits. `store-sync.yml` runs every 6 hours. It submits a queued release once that review ends, marks the release commit `raisemark/store-live` when Google publishes it, and opens an issue if the store rejects the release or takes the item down.
 
 ## 4. Controls
@@ -57,6 +59,8 @@ It never publishes a version at or below the live one, and never cancels a revie
 **GitHub (repository settings):**
 - **Branch:** `main`, with a ruleset: PR required, `ci-gate` required, no force-push or deletion.
 - **Environment:** `production`, deployment branch `main`.
+- **Access:** only collaborators can open issues and pull requests.
+- **Security:** private vulnerability reporting, Dependabot alerts (no automatic fix PRs), CodeQL default setup, secret scanning with push protection.
 - **Variables:** `CWS_PUBLISH_ENABLED`, `CWS_ITEM_ID`, `CWS_PUBLISHER_ID`, `GCP_PROJECT_ID`, `GCP_WIF_PROVIDER`, `GCP_PUBLISHER_SERVICE_ACCOUNT`.
 - **No secrets.** The store token comes from Workload Identity Federation.
 - **CodeRabbit** (free for open source): repositories under 10 stars get no automatic reviews, so tick **Trigger review** in its PR comment. Leave **Autofix** off; it's a paid add-on.
