@@ -199,7 +199,7 @@ equivalent("U-07b", "content script: popstate and pageshow into an AI Mode URL e
 
 const G = "https://www.google.com/search";
 const ALL_TABS = { hideForumsTab: true, hideShortVideosTab: true, hideShoppingTab: true, hideVideosTab: true };
-// Tab → the URL parameters that open it (live Google, 2026-12-18).
+// FRAGILE(google-dom, last verified 2026-12-18): URL parameters that open each hideable tab.
 const TAB_PARAMS = {
   hideForumsTab: ["udm=forums", "udm=18"],
   hideShortVideosTab: ["udm=short_vids", "udm=39"],
@@ -215,7 +215,7 @@ equivalent("U-37", "Web-only search keeps every known tab (word and number forms
     const r = simulate(rules, `${G}?q=x&${p}`);
     assert.equal(r.url, `${G}?q=x&${p}`, `${p} must be left alone`);
   }
-  const forced = ["udm=99", "udm=ai", "udm=VIDS", "udm=141", "udm=2&udm=99", "udm=99&udm=2", "udm=2&x=1&udm=99", "udm=%39%39"];
+  const forced = ["udm=99", "udm=ai", "udm=VIDS", "udm=141", "udm=2&udm=99", "udm=99&udm=2", "udm=2&x=1&udm=99", "udm=%39%39", "UDM=2&UDM=9", "UDM=forums"];
   const out = {};
   for (const p of forced) {
     const r = simulate(rules, `${G}?q=x&${p}`);
@@ -223,6 +223,8 @@ equivalent("U-37", "Web-only search keeps every known tab (word and number forms
     assert.deepEqual(new URL(r.url).searchParams.getAll("udm"), ["14"], `${p} must end on Web`);
     assert.ok(r.hops <= 2, `${p} took ${r.hops} hops`);
   }
+  // Google gives a known tbm priority over udm, so dropping the repeated udm leaves plain News (live 2026-12-18).
+  assert.equal(simulate(rules, `${G}?q=x&tbm=nws&udm=2&udm=99`).url, `${G}?q=x&tbm=nws`);
   // Allowing AI Mode while forcing Web must still let AI Mode open, as before.
   assert.equal(simulate(rulesFor(sw, false, true), `${G}?q=x&udm=50`).url, `${G}?q=x&udm=50`);
   return out;

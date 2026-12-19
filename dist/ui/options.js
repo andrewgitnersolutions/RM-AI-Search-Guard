@@ -156,7 +156,7 @@ var ERROR_CATALOG = {
     code: "ERR_POLICY_INVALID",
     severity: "error",
     title: "Invalid Managed Policy Configuration",
-    remediationTemplate: "One or more fields in your Google Admin Console 'Policy for extensions' JSON are invalid (fields: {detail}). Invalid boolean toggles fell back to locked-down ON. Regenerate valid JSON in the Admin Policy Generator tab (on a copy you install yourself) and re-save under Devices > Chrome > Apps & extensions."
+    remediationTemplate: "One or more fields in your Google Admin Console 'Policy for extensions' JSON are invalid (fields: {detail}). Invalid AI protection switches fell back to ON, and invalid search-tab switches to OFF. Regenerate valid JSON in the Admin Policy Generator tab (on a copy you install yourself) and re-save under Devices > Chrome > Apps & extensions."
   },
   ERR_DNR_SYNC_FAILED: {
     code: "ERR_DNR_SYNC_FAILED",
@@ -1213,7 +1213,8 @@ function setupAccessibleTabs(onTabActivated) {
     }
     tabs[index].hidden = !available;
     if (tabs[index].getAttribute("aria-selected") === "true") {
-      activateTab(findAvailable(0, 1), false);
+      const hadFocus = document.activeElement === tabs[index] || panels[index].contains(document.activeElement);
+      activateTab(findAvailable(0, 1), hadFocus);
     } else {
       panels[index].setAttribute("hidden", available ? "until-found" : "");
     }
@@ -1246,14 +1247,19 @@ async function bootOptionsPage() {
   };
   const generatorRoot = document.getElementById("options-policy-generator-root");
   let generatorMounted = false;
+  let detachedGenerator = [];
   function syncGeneratorAvailability(locked) {
     setTabAvailable("tab-generator", !locked);
     if (!generatorRoot || generatorMounted === !locked) {
       return;
     }
     generatorMounted = !locked;
-    generatorRoot.replaceChildren();
-    if (!locked) {
+    if (locked) {
+      detachedGenerator = Array.from(generatorRoot.childNodes);
+      generatorRoot.replaceChildren();
+    } else if (detachedGenerator.length > 0) {
+      generatorRoot.replaceChildren(...detachedGenerator);
+    } else {
       mountPolicyGenerator(generatorRoot, {
         onStatus: (msg) => announce(msg)
       });
@@ -1385,7 +1391,7 @@ async function bootOptionsPage() {
       } else if (policy.isManaged && policy.source === "managed-degraded") {
         policyBanner.classList.add("policy-banner-degraded");
         policyTitle.textContent = "Managed by Google Admin Console (Degraded — Fail-Closed)";
-        policyDetail.textContent = `Invalid managed policy fields (${policy.invalidFields.join(", ")}) fell back to Strict Maximum Lockdown ON. See IT Diagnostics for exact fixes.`;
+        policyDetail.textContent = `Invalid managed policy fields (${policy.invalidFields.join(", ")}) are using their defaults: AI protections ON, optional search-tab switches OFF. See IT Diagnostics for exact fixes.`;
         policyModeBadge.classList.add("rm-pill-red");
         policyModeBadge.textContent = "Locked (Degraded)";
       } else if (policy.isManaged) {

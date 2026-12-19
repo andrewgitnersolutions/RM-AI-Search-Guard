@@ -94,7 +94,7 @@ var ERROR_CATALOG = {
     code: "ERR_POLICY_INVALID",
     severity: "error",
     title: "Invalid Managed Policy Configuration",
-    remediationTemplate: "One or more fields in your Google Admin Console 'Policy for extensions' JSON are invalid (fields: {detail}). Invalid boolean toggles fell back to locked-down ON. Regenerate valid JSON in the Admin Policy Generator tab (on a copy you install yourself) and re-save under Devices > Chrome > Apps & extensions."
+    remediationTemplate: "One or more fields in your Google Admin Console 'Policy for extensions' JSON are invalid (fields: {detail}). Invalid AI protection switches fell back to ON, and invalid search-tab switches to OFF. Regenerate valid JSON in the Admin Policy Generator tab (on a copy you install yourself) and re-save under Devices > Chrome > Apps & extensions."
   },
   ERR_DNR_SYNC_FAILED: {
     code: "ERR_DNR_SYNC_FAILED",
@@ -784,6 +784,9 @@ function buildDynamicRules(policy) {
       },
       condition: {
         regexFilter: "^https://(www\\.)?google\\.com/(search|webhp)?\\?([^#]*&)?udm=[^&#]*&([^#]*&)?udm=",
+        // Google and Chrome's queryTransform both read parameter names case-sensitively. Matching UDM=
+        // here would redirect to the same URL, and that no-op would keep rule 130 from setting Web.
+        isUrlFilterCaseSensitive: true,
         resourceTypes: [RESOURCE_MAIN_FRAME]
       }
     });
@@ -826,6 +829,7 @@ function buildDynamicRules(policy) {
       },
       condition: {
         regexFilter: `^https://(www\\.)?google\\.com/(search|webhp)?\\?([^#]*&)?(${values.join("|")})(&|$)`,
+        isUrlFilterCaseSensitive: true,
         resourceTypes: [RESOURCE_MAIN_FRAME]
       }
     });

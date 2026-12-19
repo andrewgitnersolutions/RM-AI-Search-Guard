@@ -846,6 +846,14 @@ equivalent("B-23", "search tabs show by default; turning toggles on hides only t
     assert.equal(two["menu-forums"], false, "the whole More menu row hides, leaving no blank row");
     assert.equal(two["menu-books"], true);
     assert.deepEqual([two["menu-group"], two["menu-group-forums"], two["menu-group-images"]], [true, false, true], "a list item shared with another tab stays");
+    // Google reuses a hidden row: an added link must bring the row back, with only Forums hidden.
+    await page.evaluate(() => {
+      const a = document.createElement("a");
+      a.id = "late-images"; a.href = "/search?q=x&udm=2"; a.textContent = "Images";
+      document.getElementById("menu-forums-inner").append(a);
+    });
+    await page.waitForFunction(() => document.getElementById("late-images").checkVisibility());
+    assert.equal(await page.evaluate(() => document.querySelector("#menu-forums-inner a").checkVisibility()), false);
     for (const id of [...MUST_STAY, "more-menu", "r-forums", "view-all-videos"]) assert.equal(two[id], true, `${id} should stay visible`);
     await setOverrides(b, { hideForumsTab: false, hideShoppingTab: true, hideVideosTab: true, hideShortVideosTab: true });
     await page.waitForFunction(() => document.getElementById("tab-forums").checkVisibility() && !document.getElementById("tab-short").checkVisibility());
@@ -873,6 +881,10 @@ equivalent("B-24", "Chromium applies the tab rules: word-form tabs survive Web-o
     const out = {};
     for (const p of ["udm=vids", "udm=forums", "udm=short_vids", "udm=books", "udm=2"]) assert.equal(out[p] = await visit(p), `${G}&${p}`);
     for (const p of ["udm=99", "udm=VIDS", "udm=2&udm=99", "udm=99&udm=2"]) assert.equal(out[p] = await visit(p), `${G}&udm=14`, p);
+    for (const p of ["UDM=2&UDM=9", "udm=2&UDM=1&UDM=9", "UDM=forums"]) {
+      const expected = p.startsWith("udm=2") ? `${G}&${p}` : `${G}&${p}&udm=14`;
+      assert.equal(out[p] = await visit(p), expected, p);
+    }
     const all = { hideForumsTab: true, hideShortVideosTab: true, hideShoppingTab: true, hideVideosTab: true };
     await setOverrides(b, all);
     // Every rule installed together: Chrome rejects the whole set if one regex is invalid or too large.
@@ -935,6 +947,15 @@ equivalent("B-26", "homepage AI entry points (+ menu, sidebar, New thread, promp
       }
       out[fixture] = vis;
     }
+    // CSS must not hide a matching wrapper that holds the search box, which the JS guard also refuses.
+    const guarded = await page.evaluate(() => {
+      const wrap = document.createElement("div");
+      wrap.setAttribute("role", "button"); wrap.setAttribute("jsname", "pLYtdd");
+      wrap.innerHTML = '<textarea name="q">x</textarea>';
+      document.body.append(wrap);
+      return wrap.checkVisibility();
+    });
+    assert.equal(guarded, true, "wrapper holding the search box was hidden by CSS");
     await page.goto("https://www.google.com/search?q=x&udm=14");
     await settle(page);
     assert.equal((await visibilityById(page))["more-menu"], true, "More menu shares the + button's jsname and must stay");
@@ -964,12 +985,19 @@ equivalent("B-27", "generator tab shows on an unmanaged copy; if the copy become
     await page.click("#tab-generator");
     const forums = page.locator('input[data-grade-band="K-2"][data-toggle-key="hideForumsTab"]');
     await forums.check();
-    const refresh = () => page.evaluate(() => document.getElementById("btn-refresh-diag").click());
+    const refresh = async () => {
+      await page.evaluate(() => {
+        document.getElementById("diag-action-status").textContent = "";
+        document.getElementById("btn-refresh-diag").click();
+      });
+      await page.waitForFunction(() => document.getElementById("diag-action-status").textContent === "Diagnostics refreshed.");
+    };
     await refresh();
-    await page.waitForTimeout(200);
     assert.equal(await forums.isChecked(), true, "refresh must not discard generator edits");
     await page.evaluate(() => { window.__managed = true; });
+    await forums.focus();
     await refresh();
+    assert.equal(await page.evaluate(() => document.activeElement.id), "tab-status", "focus moves to Status, not <body>");
     await page.waitForFunction(() => document.getElementById("tab-generator").hidden);
     const locked = await page.evaluate(() => ({
       selected: document.querySelector('[role="tab"][aria-selected="true"]').id,
@@ -984,5 +1012,9 @@ equivalent("B-27", "generator tab shows on an unmanaged copy; if the copy become
       keys[key] = await page.evaluate(() => document.activeElement.id);
     }
     assert.deepEqual(keys, { ArrowLeft: "tab-diagnostics", ArrowRight: "tab-status", End: "tab-diagnostics", Home: "tab-status" });
+    await page.evaluate(() => { window.__managed = false; });
+    await refresh();
+    await page.click("#tab-generator");
+    assert.equal(await forums.isChecked(), true, "unexported edits return when the lock lifts");
     return { locked, keys };
   }));

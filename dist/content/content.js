@@ -297,8 +297,8 @@
     if (!["/search", "/webhp", "/"].includes(url.pathname.toLowerCase())) {
       return null;
     }
-    const udm = url.searchParams.getAll("udm").map((v) => v.toLowerCase());
-    const tbm = url.searchParams.getAll("tbm").map((v) => v.toLowerCase());
+    const udm = url.searchParams.getAll("udm");
+    const tbm = url.searchParams.getAll("tbm");
     const opens = tabs.some((tab) => udm.some((v) => tab.udm.includes(v)) || tbm.some((v) => tab.tbm.includes(v)));
     return opens ? url : null;
   }
@@ -1102,6 +1102,10 @@
     }
     return candidates;
   }
+  function isStillHiddenTab(el, tabs, base) {
+    const links = el.matches("a[href]") ? [el] : Array.from(el.querySelectorAll("a[href]"));
+    return links.length === 1 && matchTabUrl(links[0].getAttribute("href") ?? "", tabs, base) !== null;
+  }
   function collectTabCandidates(doc, errors, tabs, guardCache, activeHidden = ALL_ACTIVE_HIDDEN_FILTER) {
     const candidates = [];
     if (tabs.length === 0) {
@@ -1204,6 +1208,11 @@
     const hiddenTabs = getHiddenTabs(policy);
     if (hiddenTabs.length > 0) {
       restoreUnsafeHiddenElements("tabs", doc, errors, reportedUnsafe, guardCache);
+      for (const hidden of doc.querySelectorAll('[data-rmsg-hidden="tabs"]')) {
+        if (!isStillHiddenTab(hidden, hiddenTabs, doc.baseURI)) {
+          restoreElementVisibility(hidden);
+        }
+      }
       processCategoryCandidates(
         collectTabCandidates(doc, errors, hiddenTabs, guardCache, activeHidden),
         "tabs",

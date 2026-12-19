@@ -946,6 +946,19 @@ export function collectAuxAiCandidates(
 }
 
 /**
+ * Check that an element hidden as a tab still holds only one link, and that the link still opens a
+ * hidden tab. Google can reuse a menu row after the first sweep.
+ * @param el - Element marked data-rmsg-hidden="tabs".
+ * @param tabs - Tabs the policy hides.
+ * @param base - Base URL for relative links.
+ * @returns true if it should stay hidden. Pure DOM check; never throws.
+ */
+function isStillHiddenTab(el: Element, tabs: readonly SearchTab[], base: string): boolean {
+  const links = el.matches("a[href]") ? [el] : Array.from(el.querySelectorAll("a[href]"));
+  return links.length === 1 && matchTabUrl(links[0].getAttribute("href") ?? "", tabs, base) !== null;
+}
+
+/**
  * Collect the search tabs a policy hides. Only links inside Google's tab row count, matched by
  * where they go, so a result titled "Forums" or a video link in the results is never touched.
  * @param doc - Page document.
@@ -1121,6 +1134,11 @@ export function sweepDom(
   const hiddenTabs = getHiddenTabs(policy);
   if (hiddenTabs.length > 0) {
     restoreUnsafeHiddenElements("tabs", doc, errors, reportedUnsafe, guardCache);
+    for (const hidden of doc.querySelectorAll('[data-rmsg-hidden="tabs"]')) {
+      if (!isStillHiddenTab(hidden, hiddenTabs, doc.baseURI)) {
+        restoreElementVisibility(hidden);
+      }
+    }
     // No counter: the metrics count AI features only.
     processCategoryCandidates(
       collectTabCandidates(doc, errors, hiddenTabs, guardCache, activeHidden),

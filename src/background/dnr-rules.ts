@@ -195,6 +195,9 @@ export function buildDynamicRules(policy: RuntimeToggles): Rule[] {
       },
       condition: {
         regexFilter: "^https://(www\\.)?google\\.com/(search|webhp)?\\?([^#]*&)?udm=[^&#]*&([^#]*&)?udm=",
+        // Google and Chrome's queryTransform both read parameter names case-sensitively. Matching UDM=
+        // here would redirect to the same URL, and that no-op would keep rule 130 from setting Web.
+        isUrlFilterCaseSensitive: true,
         resourceTypes: [RESOURCE_MAIN_FRAME]
       }
     });
@@ -239,6 +242,7 @@ export function buildDynamicRules(policy: RuntimeToggles): Rule[] {
       },
       condition: {
         regexFilter: `^https://(www\\.)?google\\.com/(search|webhp)?\\?([^#]*&)?(${values.join("|")})(&|$)`,
+        isUrlFilterCaseSensitive: true,
         resourceTypes: [RESOURCE_MAIN_FRAME]
       }
     });

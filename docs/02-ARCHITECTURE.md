@@ -130,13 +130,13 @@ flowchart LR
     READ_M --> HAS_M{"Any managed keys\npresent?"}
     HAS_M -->|"Yes"| VALID{"Validate against\nPolicy Schema"}
     VALID -->|"All Valid"| USE_M["Source = 'managed' (isManaged=true)\nApply Admin Toggles\n(Popup = Strict 1-Line Managed)"]
-    VALID -->|"Partial / Invalid Keys"| MERGE_SAFE["Source = 'managed-degraded' (isManaged=true)\nValid keys kept;\nInvalid/missing booleans -> TRUE (Lockdown)\nLog ERR_POLICY_INVALID"]
+    VALID -->|"Partial / Invalid Keys"| MERGE_SAFE["Source = 'managed-degraded' (isManaged=true)\nValid keys kept;\nInvalid/missing protections -> TRUE (Lockdown)\nInvalid/missing tab toggles -> FALSE\nLog ERR_POLICY_INVALID"]
     HAS_M -->|"No"| CHK_INST{"installType is\n'normal' or 'development'?"}
     CHK_INST -->|"No (admin / sideload / other / unknown)"| USE_ADM_LOCK["Source = 'admin-no-policy' (isManaged=true)\nLock Strict Maximum Lockdown\nIgnore chrome.storage.local overrides\nLog WARN_NO_MANAGED_POLICY"]
     CHK_INST -->|"Yes"| READ_L["Read chrome.storage.local\n(Unmanaged IT Testing Mode)"]
     READ_L --> HAS_L{"Local test overrides\nsaved?"}
     HAS_L -->|"Yes"| USE_L["Source = 'local-unmanaged' (isManaged=false)\nApply Local Toggles\nLog WARN_NO_MANAGED_POLICY"]
-    HAS_L -->|"No"| USE_DEF["Source = 'defaults' (isManaged=false)\nApply Strict Maximum Lockdown\n(All 6 Toggles = TRUE)\nLog WARN_NO_MANAGED_POLICY"]
+    HAS_L -->|"No"| USE_DEF["Source = 'defaults' (isManaged=false)\nApply Strict Maximum Lockdown\n(6 protections = TRUE,\n4 tab toggles = FALSE)\nLog WARN_NO_MANAGED_POLICY"]
 ```
 
 ### Critical Security Invariant (Anti-Tampering)

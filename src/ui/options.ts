@@ -270,7 +270,9 @@ function setupAccessibleTabs(onTabActivated?: (panelId: string) => void): (tabId
     }
     tabs[index].hidden = !available;
     if (tabs[index].getAttribute("aria-selected") === "true") {
-      activateTab(findAvailable(0, 1), false);
+      // Keep keyboard users in the tab list when the part they were using disappears.
+      const hadFocus = document.activeElement === tabs[index] || panels[index].contains(document.activeElement);
+      activateTab(findAvailable(0, 1), hadFocus);
     } else {
       panels[index].setAttribute("hidden", available ? "until-found" : "");
     }
@@ -309,9 +311,12 @@ async function bootOptionsPage() {
   };
   const generatorRoot = document.getElementById("options-policy-generator-root");
   let generatorMounted = false;
+  let detachedGenerator: ChildNode[] = [];
   /**
    * Show the policy generator only on copies IT installed itself. On a locked copy it isn't even
-   * built, so students can't reach it through the page.
+   * built, so students can't reach it through the page. If a working copy turns locked (a policy
+   * arrives, or the worker stops answering for a moment), the generator is taken off the page but
+   * kept in memory, so IT's unexported edits come back if the lock lifts.
    * @param locked - Whether the effective policy is managed (also true when the worker can't be reached).
    * @returns Nothing. No-op when the state hasn't changed, so repeated refreshes keep IT's edits.
    */
@@ -321,8 +326,12 @@ async function bootOptionsPage() {
       return;
     }
     generatorMounted = !locked;
-    generatorRoot.replaceChildren();
-    if (!locked) {
+    if (locked) {
+      detachedGenerator = Array.from(generatorRoot.childNodes);
+      generatorRoot.replaceChildren();
+    } else if (detachedGenerator.length > 0) {
+      generatorRoot.replaceChildren(...detachedGenerator);
+    } else {
       mountPolicyGenerator(generatorRoot, {
         onStatus: (msg: string) => announce(msg)
       });
@@ -480,7 +489,7 @@ async function bootOptionsPage() {
       } else if (policy.isManaged && policy.source === "managed-degraded") {
         policyBanner.classList.add("policy-banner-degraded");
         policyTitle.textContent = "Managed by Google Admin Console (Degraded \u2014 Fail-Closed)";
-        policyDetail.textContent = `Invalid managed policy fields (${policy.invalidFields.join(", ")}) fell back to Strict Maximum Lockdown ON. See IT Diagnostics for exact fixes.`;
+        policyDetail.textContent = `Invalid managed policy fields (${policy.invalidFields.join(", ")}) are using their defaults: AI protections ON, optional search-tab switches OFF. See IT Diagnostics for exact fixes.`;
         policyModeBadge.classList.add("rm-pill-red");
         policyModeBadge.textContent = "Locked (Degraded)";
       } else if (policy.isManaged) {

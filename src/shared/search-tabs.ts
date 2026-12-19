@@ -75,8 +75,9 @@ export function matchTabUrl(href: string, tabs: readonly SearchTab[], base?: str
   if (!["/search", "/webhp", "/"].includes(url.pathname.toLowerCase())) {
     return null;
   }
-  const udm = url.searchParams.getAll("udm").map((v) => v.toLowerCase());
-  const tbm = url.searchParams.getAll("tbm").map((v) => v.toLowerCase());
+  // Exact case, like Google: udm=FORUMS shows the All tab.
+  const udm = url.searchParams.getAll("udm");
+  const tbm = url.searchParams.getAll("tbm");
   const opens = tabs.some((tab) => udm.some((v) => tab.udm.includes(v)) || tbm.some((v) => tab.tbm.includes(v)));
   return opens ? url : null;
 }
