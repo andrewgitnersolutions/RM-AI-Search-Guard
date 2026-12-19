@@ -1,6 +1,6 @@
 # 02 — System Architecture & Security Design
 
-> **Current Implementation Note (2026-11-21, v1.0.1 — Phases 0–5 Complete):** Per [`docs/07-BREAKPOINT-AUDIT-LOG.md`](07-BREAKPOINT-AUDIT-LOG.md) (decisions D4–D8), the product is titled **RaiseMark: AI Search Controls for K-12**, requires **Chrome / ChromeOS 134+**, and removed the optional District BYOS Analytics subsystem (`script.google.com` / `chrome.alarms`) in Phase 0b (`archive/analytics-v1/`). The diagrams and security invariants below reflect the shipped v1.0.1 architecture (strict `google.com` scope, zero external network requests, `admin-no-policy` fail-closed lock, BP-05 in-page navigation redirect, BP-19 query-preserving `/aimode?q=…`, and `extraHideSelectors`); see [`PRIVACY.md`](../PRIVACY.md).
+> **Current Implementation Note (2026-11-21, v1.0.1 — Phases 0–5 Complete; §3 updated 2026-12-18 for v1.0.2, see docs/07 §9):** Per [`docs/07-BREAKPOINT-AUDIT-LOG.md`](07-BREAKPOINT-AUDIT-LOG.md) (decisions D4–D8), the product is titled **RaiseMark: AI Search Controls for K-12**, requires **Chrome / ChromeOS 134+**, and removed the optional District BYOS Analytics subsystem (`script.google.com` / `chrome.alarms`) in Phase 0b (`archive/analytics-v1/`). The diagrams and security invariants below reflect the shipped v1.0.1 architecture (strict `google.com` scope, zero external network requests, `admin-no-policy` fail-closed lock, BP-05 in-page navigation redirect, BP-19 query-preserving `/aimode?q=…`, and `extraHideSelectors`); see [`PRIVACY.md`](../PRIVACY.md).
 
 **Product:** RaiseMark: AI Search Controls for K-12 *(originally drafted as RaiseMark Search Guard for K-12)*  
 **Architecture Style:** Hybrid Defense-in-Depth (Chrome Enterprise Native Policy + MV3 Extension Network & DOM Layers)
@@ -31,7 +31,7 @@ flowchart TB
             DNR["Chrome declarativeNetRequest\n(C++ Network Stack)\nPriorities: 55 -> 50 -> 45 -> 40 -> 30"]
             CS["Content Script + Static CSS\n(document_start on google.com)\n- Fail-Closed Initial Attributes\n- In-Page AI Mode Redirects (BP-05)\n- EN/ES Selector Engine + Safety Guard"]
             POP["popup.html\n(Strict 1-Line Notice\nwhen Managed)"]
-            OPT["options.html\n- Status / Local Sandbox\n- IT Diagnostics & CSV/JSON Export\n- 4-Band Policy Generator"]
+            OPT["options.html\n- Status / Local Sandbox\n- IT Diagnostics & CSV/JSON Export\n- 4-Band Policy Generator\n  (hidden on managed copies)"]
         end
     end
 

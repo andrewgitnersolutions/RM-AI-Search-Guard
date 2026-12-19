@@ -11,7 +11,7 @@
 Because Chrome separates **native browser chrome** (Omnibox address bar & New Tab Page) from **web page content** (`google.com`), complete protection pairs two quick per-OU controls in Google Admin Console:
 
 1. **Native Chrome Policy (`AIModeSettings = 1`)** → Removes Chrome's native Omnibox & New Tab Page AI Mode buttons *(Chrome / ChromeOS 138+)*.
-2. **RaiseMark Extension + Grade-Band JSON Policy** → Suppresses AI Overviews, hides Google homepage/search AI Mode buttons & tabs, silently redirects `?udm=50` and `google.com/ai` / `google.com/aimode` (preserving the student's search query on `/aimode?q=…` and catching in-page single-page-app switches into AI Mode, as well as Omnibox fallback clicks on older Chromebooks), and optionally enforces classic `udm=14` Web-only search.
+2. **RaiseMark Extension + Grade-Band JSON Policy** → Suppresses AI Overviews, hides Google homepage/search AI Mode buttons & tabs (including the search-box **+** menu, AI Mode sidebar and prompt buttons such as **Create images**), silently redirects `?udm=50` and `google.com/ai` / `google.com/aimode` (preserving the student's search query on `/aimode?q=…` and catching in-page single-page-app switches into AI Mode, as well as Omnibox fallback clicks on older Chromebooks), and optionally enforces classic `udm=14` Web-only search and hides the Forums, Short videos, Shopping or Videos tabs.
 
 > **Supported Chrome Versions:** The extension requires **Chrome / ChromeOS 134 or later** (`minimum_chrome_version: "134"`). On older devices Chrome will not install it at all. Typically these are Chromebooks past their Auto Update Expiration, or devices pinned to an old version with a target-version policy. Those devices get **no** extension protection. Full two-layer protection (Step 1 + Step 2) needs **138 or later**, because the native AI Mode setting only exists from 138. All browser APIs and CSS features used in the extension are well below the 134 floor (`chrome.storage` Promises: 95; `declarativeNetRequestWithHostAccess`: 96; `@layer` and `chrome.runtime.sendMessage` Promises: 99; `hidden="until-found"`, `beforematch`, and the Navigation API: 102; `:has()`, container queries, and `Element.checkVisibility()`: 105; `:user-invalid`: 119).
 
@@ -135,7 +135,7 @@ A student who opens a hidden tab's link gets ordinary results for the same searc
 ### Optional Hotfix Selectors (`extraHideSelectors`) & Supported UI Languages
 
 * **Supported Google UI Languages:** Text- and `aria-label`-based hiding covers **English** (`en*`) and **Spanish** (`es*`, including `es-419` and `es-US`). On any other Google UI language, language-neutral DOM attributes and `?udm=50` / `/aimode` URL redirects still apply, and **IT Diagnostics** logs `WARN_UNSUPPORTED_UI_LANGUAGE` once per language per day.
-* **Emergency Hotfix Selectors (`extraHideSelectors`):** If Google changes its Search markup before an extension release ships, open **Options → 4-Band Admin Policy Generator → Advanced: Extra Hide Selectors (Hotfix)** (or add `"extraHideSelectors"` to your Admin Console JSON) to push up to 20 CSS selectors per category (`overview`, `aimode`, `aux`; max 300 chars each). Only filled categories are emitted, and every matched element still passes through the Organic Results Safety Guard (`isUnsafeToHide`).
+* **Emergency Hotfix Selectors (`extraHideSelectors`):** If Google changes its Search markup before an extension release ships, open **Options → 4-Band Admin Policy Generator → Advanced: Extra Hide Selectors (Hotfix)** on a copy you install yourself (or add `"extraHideSelectors"` to your Admin Console JSON) to push up to 20 CSS selectors per category (`overview`, `aimode`, `aux`; max 300 chars each). Only filled categories are emitted, and every matched element still passes through the Organic Results Safety Guard (`isUnsafeToHide`).
   ```json
   "extraHideSelectors": {
     "Value": {
@@ -164,7 +164,7 @@ Each Chromebook still keeps its own aggregate counters (AI Overviews hidden, AI 
    * Scroll to **Extension policies** → confirm **RaiseMark: AI Search Controls for K-12** shows `Status: OK` with the expected grade-band JSON.
 2. Click the extension toolbar icon → confirm it displays **only** `"Managed by your school"`.
 3. Open a new tab and test:
-   * Open `https://www.google.com/` → confirm the **AI Mode** button, the **+** menu in the search box, and the **Create images**, **Ask about files** and **Brainstorm** buttons are gone, and the search box still works.
+   * Open `https://www.google.com/` → confirm the **AI Mode** button, the **+** menu in the search box, and the **Create images**, **Ask about files** and **Brainstorm** buttons (plus any seasonal one, such as the snowflake **Create winter images**) are gone, and the search box still works.
    * Search `"what is photosynthesis"` → confirm **no AI Overview** and **no AI Mode tab**, and organic search links load normally.
    * Navigate directly to `https://www.google.com/search?q=photosynthesis&udm=50` → confirm silent redirect to clean search preserving `q=photosynthesis`.
    * Navigate directly to `https://www.google.com/ai` → confirm silent redirect to `https://www.google.com/`.

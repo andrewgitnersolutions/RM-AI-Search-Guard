@@ -252,7 +252,7 @@ export function mountPolicyGenerator(container: HTMLElement, options?: { onStatu
   const udmCallout = document.createElement("div");
   udmCallout.className = "rm-callout rm-callout-amber mt-sm";
   const udmText = document.createElement("span");
-  udmText.textContent = "Note: Google's Web-only mode (udm=14) hides AI Overviews while keeping Images, Videos, Shopping, and News tabs working, but also hides Knowledge Panels, Calculator, Unit Converter, and Dictionary cards. Recommended ON for Grades K\u20135 and OFF for Grades 6\u201312.";
+  udmText.textContent = "Note: Google's Web-only mode (udm=14) hides AI Overviews while keeping the Images, Videos, Short videos, Forums, Shopping, News, and Books tabs working, but also hides Knowledge Panels, Calculator, Unit Converter, and Dictionary cards. Recommended ON for Grades K\u20135 and OFF for Grades 6\u201312.";
   udmCallout.append(udmText);
   introCard.append(introTitle, introDesc, udmCallout);
   root.append(introCard);
